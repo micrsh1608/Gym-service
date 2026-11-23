@@ -1,0 +1,273 @@
+.auth-layout.club-auth {
+  grid-template-columns: minmax(440px, .91fr) minmax(0, 1.09fr);
+  background: #f6f7f2;
+  color: var(--ink, #16211b);
+}
+
+.club-auth .auth-main {
+  padding: clamp(25px, 4vw, 62px);
+}
+
+.club-auth .auth-brand {
+  justify-self: start;
+}
+
+.club-auth .auth-form-wrap {
+  width: min(100%, 420px);
+  padding-block: 38px 54px;
+}
+
+.club-auth .auth-form-wrap h1 {
+  max-width: 17ch;
+  font-size: clamp(2.2rem, 3.7vw, 3.45rem);
+  font-weight: 800;
+  line-height: 1.12;
+  letter-spacing: -.075em;
+}
+
+.club-auth .auth-form-wrap > p {
+  max-width: 39ch;
+  margin-top: 15px;
+  color: var(--muted, #5b6b62);
+  font-size: .94rem;
+  line-height: 1.7;
+}
+
+.club-auth .auth-form-wrap .form-stack {
+  gap: 18px;
+  margin-top: 31px;
+}
+
+.club-auth .auth-password-field,
+.club-auth .form-stack > label {
+  display: grid;
+  gap: 8px;
+}
+
+.club-auth .auth-field {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+
+.club-auth .auth-field > svg {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 15px;
+  color: #596b60;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.club-auth .auth-field input {
+  min-height: 54px;
+  border-color: #cfdbd1;
+  border-radius: 11px;
+  padding-inline: 44px 15px;
+  background: #fff;
+  color: var(--ink, #16211b);
+  font-weight: 500;
+}
+
+.club-auth .password input { padding-right: 53px; }
+
+.club-auth .password button {
+  top: 7px;
+  right: 7px;
+  width: 40px;
+  height: 40px;
+  border-radius: 7px;
+  color: #596b60;
+}
+
+.club-auth .password button:hover { background: #edf2e9; }
+.club-auth .auth-password-field small { font-size: .8rem; }
+
+.club-auth .auth-submit {
+  min-height: 54px;
+  margin-top: 4px;
+  border-radius: 11px;
+  background: var(--forest, #111b17);
+  color: var(--primary, #daf675);
+  font-weight: 750;
+}
+
+.club-auth .auth-submit:hover:enabled { background: #26382e; }
+
+.club-auth .auth-form-wrap .auth-switch {
+  max-width: none;
+  margin-top: 27px;
+  border-top: 1px solid #dbe4da;
+  padding-top: 20px;
+  font-size: .87rem;
+}
+
+.club-auth .auth-switch a {
+  margin-left: 3px;
+  color: #204d37;
+}
+
+.club-auth .auth-visual {
+  position: relative;
+  min-height: 560px;
+  margin: 18px 18px 18px 0;
+  overflow: hidden;
+  border-radius: 25px;
+  background:
+    linear-gradient(170deg, #06130c28 10%, transparent 43%, #06130c56 100%),
+    #131c17 url('/gym-interior.webp') 54% 50% / cover no-repeat;
+}
+
+.club-auth .auth-visual::after {
+  position: absolute;
+  inset: 17px;
+  border: 1px solid #e5efda40;
+  border-radius: 14px;
+  content: '';
+  pointer-events: none;
+}
+
+.profile-grid.profile-workspace {
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  max-width: 990px;
+  gap: 18px;
+  align-items: stretch;
+}
+
+.profile-workspace .profile-panel {
+  display: grid;
+  min-width: 0;
+  gap: 21px;
+  align-content: start;
+  padding: clamp(19px, 3vw, 30px);
+}
+
+.profile-panel-heading {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.profile-panel-heading .item-icon {
+  flex: 0 0 43px;
+  color: #244b37;
+  background: #e7f0e7;
+}
+
+.profile-panel .form-stack { gap: 16px; }
+.profile-panel .form-stack > .button { justify-self: start; }
+
+.profile-panel .profile-avatar {
+  width: 90px;
+  height: 90px;
+  border: 1px solid #dae5da;
+  background: #edf3e9;
+  color: #36644c;
+}
+
+.profile-panel input[type='file'] {
+  overflow: hidden;
+  min-width: 0;
+  font-size: .82rem;
+}
+
+.profile-panel input::file-selector-button {
+  margin-right: 9px;
+  border: 0;
+  border-radius: 5px;
+  padding: 4px 6px;
+  background: #eaf0e7;
+  color: #254537;
+  font: inherit;
+  cursor: pointer;
+}
+
+.members-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.members-tools .members-search {
+  width: min(100%, 560px);
+  margin: 0;
+}
+
+.members-search input[type='search'] { background: transparent; }
+.members-count { flex-shrink: 0; font-size: .86rem; font-weight: 600; }
+.members-table table td { white-space: normal; overflow-wrap: anywhere; }
+
+.member-name {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.member-name > span {
+  display: grid;
+  width: 37px;
+  height: 37px;
+  flex: 0 0 37px;
+  place-items: center;
+  border-radius: 50%;
+  background: #e7f0e5;
+  color: #285640;
+  font-size: .73rem;
+  font-weight: 800;
+}
+
+.member-name strong { color: var(--ink, #16211b); }
+
+@media (max-width: 800px) {
+  .auth-layout.club-auth { display: block; }
+  .club-auth .auth-main { min-height: 100svh; }
+  .club-auth .auth-visual { display: none; }
+}
+
+@media (max-width: 720px) {
+  .profile-grid.profile-workspace { grid-template-columns: minmax(0, 1fr); }
+
+  .members-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .members-table tbody, .members-table tr { display: block; }
+
+  .members-table tbody tr { padding: 14px 16px; }
+  .members-table tbody tr + tr { border-top: 1px solid var(--edge, #dbe4da); }
+
+  .members-table tbody td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    border: 0;
+    padding: 6px 0;
+    text-align: right;
+  }
+
+  .members-table td:not(:first-child)::before {
+    flex-shrink: 0;
+    color: var(--muted, #5b6b62);
+    font-size: .8rem;
+    font-weight: 600;
+    content: attr(data-label);
+  }
+
+  .members-table td:first-child { margin-bottom: 4px; text-align: left; }
+}
+
+@media (max-width: 480px) {
+  .club-auth .auth-main { padding: 23px; }
+  .club-auth .auth-form-wrap { align-self: start; padding-block: 44px 38px; }
+  .club-auth .auth-field input { font-size: 1rem; }
+  .members-tools .members-count { flex-basis: 100%; }
+}

@@ -1,0 +1,208 @@
+.card-grid.plan-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+  max-width: 1080px;
+  gap: 18px;
+}
+
+.plan-card {
+  min-width: 0;
+  gap: 23px;
+  padding: clamp(20px, 2.8vw, 30px);
+}
+
+.plan-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.plan-card-top .item-icon {
+  width: 49px;
+  height: 49px;
+  flex: 0 0 49px;
+  border-radius: 13px;
+  background: #e9f1e2;
+  color: #2a543d;
+}
+
+.plan-card-summary { display: grid; gap: 10px; }
+
+.plan-card .plan-card-summary h2 {
+  color: var(--ink, #16211b);
+  font-size: clamp(1.15rem, 1.8vw, 1.55rem);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.plan-card .price {
+  margin: 0;
+  color: var(--ink, #16211b);
+  font-size: clamp(1.6rem, 3vw, 2.35rem);
+  line-height: 1.15;
+}
+
+.plan-duration, .payment-provider {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.plan-duration { font-size: .87rem; }
+.plan-duration svg, .payment-provider svg { flex-shrink: 0; color: #4c7159; }
+.money, .plan-card .price { font-variant-numeric: tabular-nums; }
+
+.plan-card-actions {
+  margin-top: auto;
+  border-top: 1px solid var(--edge, #dce4da);
+  padding-top: 18px;
+}
+
+.plan-card-actions .button {
+  width: 100%;
+  justify-content: space-between;
+  min-height: 44px;
+}
+
+.plan-card-actions .button.secondary { justify-content: center; }
+
+.commerce-table th, .commerce-table td { white-space: normal; }
+.commerce-table tbody td:last-child { white-space: nowrap; }
+
+.commerce-table-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.commerce-table-link svg { flex-shrink: 0; }
+.receipt-back { line-height: 1.45; }
+
+.panel.payment-receipt {
+  max-width: 720px;
+  gap: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.receipt-head {
+  display: grid;
+  gap: 23px;
+  border-bottom: 1px solid #dce7d7;
+  padding: clamp(22px, 3vw, 32px);
+  background: linear-gradient(130deg, #f2f7e9, #e6efde);
+}
+
+.receipt-head-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.receipt-head .receipt-icon {
+  width: 51px;
+  height: 51px;
+  border: 1px solid #d0e0cd;
+  border-radius: 13px;
+  background: #fff;
+  color: #2a563d;
+}
+
+.receipt-head .receipt-failed { color: #9b2a37; }
+
+.receipt-head .payment-total p {
+  font-size: .86rem;
+  font-weight: 600;
+}
+
+.receipt-head .payment-total h2 {
+  margin-top: 4px;
+  color: var(--ink, #16211b);
+  font-size: clamp(1.8rem, 3.9vw, 3.2rem);
+  font-weight: 800;
+  letter-spacing: -.065em;
+  line-height: 1.25;
+}
+
+.receipt-body {
+  display: grid;
+  justify-items: start;
+  gap: 21px;
+  padding: clamp(19px, 3vw, 30px);
+}
+
+.receipt-body .details {
+  width: 100%;
+  border: 0;
+  padding: 0;
+}
+
+.receipt-body .details > div {
+  min-height: 45px;
+  gap: 16px;
+  border-bottom: 1px solid var(--edge, #dce4da);
+  padding: 6px 0;
+}
+
+.receipt-body .details dt { flex: 0 0 auto; }
+
+.receipt-body .details dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+  font-weight: 600;
+}
+
+.receipt-body .details code { font-size: .83rem; }
+.receipt-actions { display: grid; gap: 11px; }
+.receipt-actions > p { font-size: .88rem; line-height: 1.55; }
+.receipt-body .receipt-continue { gap: 12px; }
+
+.receipt-body .receipt-activation {
+  width: 100%;
+  gap: 10px;
+  border: 1px solid #dbe7d8;
+  border-radius: 11px;
+  padding: 17px;
+  background: #f3f7ef;
+}
+
+@media (max-width: 720px) {
+  .commerce-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .commerce-table tbody, .commerce-table tr { display: block; }
+  .commerce-table tbody tr { padding: 14px 16px; }
+  .commerce-table tbody tr + tr { border-top: 1px solid var(--edge, #dce4da); }
+
+  .commerce-table tbody td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    border: 0;
+    padding: 6px 0;
+    text-align: right;
+  }
+
+  .commerce-table tbody td::before {
+    flex-shrink: 0;
+    color: var(--muted, #5b6b62);
+    font-size: .8rem;
+    font-weight: 600;
+    content: attr(data-label);
+  }
+}
+
+@media (max-width: 480px) {
+  .plan-card { gap: 18px; }
+  .receipt-body .receipt-continue { width: 100%; }
+  .receipt-body .details code { font-size: .72rem; }
+}

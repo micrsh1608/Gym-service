@@ -1,0 +1,51 @@
+GymFlow v1.0.0-rc.1
+Commit 9731a777ac1bf690e6ce61021f307140ecd1880a
+Git tree 458fd844ddf189d5c2a9be137411f2f04049a69b
+Local clean-snapshot regression in gymflow-rc-verify, payment mode MOCK
+49 automated cases: 27 Membership, 15 Payment, 7 Booking
+
+Selected runner output
+No new upgrade operations detected.
+No new upgrade operations detected.
+No new upgrade operations detected.
+Membership demo fixtures are ready.
+Demo classes are ready.
+Membership demo fixtures are ready.
+Demo classes are ready.
+PASS gateway routing, SPA fallback and callback-only listener
+PASS account registration, sign-in and role protection
+PASS price snapshot, idempotent purchase, ownership and Mock timeout
+PASS Mock -> RabbitMQ -> active subscription -> booking and history
+PASS eligibility, one remaining seat, cancellation and released seat
+PASS staff check-in, duplicate protection and member history
+PASS consecutive renewal, preserved duration and failed payment without activation
+PASS dashboard live stats and role protection
+Consumer offline: event=cce2e5ab-4aaf-420d-abf8-15a250a1d24d queued, processed=0
+PASS consumer recovery: event=cce2e5ab-4aaf-420d-abf8-15a250a1d24d processed=1
+RabbitMQ offline: event=d0264ecc-fedd-4220-b7ae-b4665be754c9 saved, published=false
+PASS RabbitMQ recovery: event=d0264ecc-fedd-4220-b7ae-b4665be754c9 published=true processed=1 attempts=1
+PASS replay and DLQ: event=cce2e5ab-4aaf-420d-abf8-15a250a1d24d processed=1, invalid snapshot -> DLQ (+1)
+Membership API offline: booking=503 check-in=503 and DB rows=0
+PASS Membership API recovery: booking=201 check-in=201
+27 passed, 1 warning in 22.63s
+13 passed, 1 warning in 2.26s
+test_duplicate_ipns_confirm_once (__main__.ConcurrentVNPayTest.test_duplicate_ipns_confirm_once) ... ok
+test_same_provider_transaction_cannot_pay_distinct_orders (__main__.ConcurrentVNPayTest.test_same_provider_transaction_cannot_pay_distinct_orders) ... ok
+Ran 2 tests in 0.595s
+test_class_validation_preserves_correlation_id (__main__.ContractTests.test_class_validation_preserves_correlation_id) ... ok
+test_health_and_jwt_scope (__main__.ContractTests.test_health_and_jwt_scope) ... ok
+test_membership_http_contract_and_timeout (__main__.ContractTests.test_membership_http_contract_and_timeout) ... ok
+test_availability_after_eligibility_uses_new_class_state (__main__.PostgreSQLTests.test_availability_after_eligibility_uses_new_class_state) ... ok
+test_checkin_deduplicates_by_vietnam_day (__main__.PostgreSQLTests.test_checkin_deduplicates_by_vietnam_day) ... ok
+test_failed_eligibility_writes_neither_type_of_record (__main__.PostgreSQLTests.test_failed_eligibility_writes_neither_type_of_record) ... ok
+test_final_spot_is_serialized_and_can_be_booked_after_cancel (__main__.PostgreSQLTests.test_final_spot_is_serialized_and_can_be_booked_after_cancel) ... ok
+Ran 7 tests in 1.158s
+Valid configuration
+PASS GymFlow release regression
+
+Browser checks on the same stack
+PASS Admin dashboard and plan creation
+PASS Member redirected away from Admin, Mock timeout displayed pending, payment completed on retry, membership activated, class booked
+PASS Staff check-in, second check-in rejected
+PASS plan list showed a gateway error during dependency outage and recovered after reload
+External integration verification: VNPay provider and Firebase Cloud require the team configuration.

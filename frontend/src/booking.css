@@ -1,0 +1,434 @@
+.booking-workspace {
+  --club-forest: #111b17;
+  --club-ink: #16211b;
+  --club-lime: #daf675;
+  --club-surface: #fff;
+  --club-line: #dce3d9;
+  --club-muted: #4e6056;
+  color: var(--club-ink);
+}
+
+.schedule-hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  min-height: 182px;
+  margin-bottom: 20px;
+  padding: clamp(22px, 3.8vw, 42px);
+  border-radius: 22px;
+  background: linear-gradient(95deg, #111b17 5%, #111b17ee 43%, #111b175c 100%),
+    var(--club-forest) url('/gym-strength.webp') 66% 35% / cover;
+  color: #fff;
+}
+
+.schedule-hero h1 {
+  font-size: clamp(2.25rem, 4vw, 3.5rem);
+  font-weight: 800;
+  letter-spacing: -.07em;
+  line-height: 1.02;
+}
+
+.schedule-hero p {
+  margin-top: 12px;
+  max-width: 36ch;
+  color: #e4ede6;
+  font-size: .92rem;
+  line-height: 1.6;
+}
+
+.booking-workspace .button.schedule-hero-action {
+  background: var(--club-lime);
+  color: var(--club-forest);
+  font-weight: 750;
+}
+
+.booking-workspace .button.schedule-hero-action:hover:enabled,
+.booking-workspace a.button.schedule-hero-action:hover {
+  background: #edffad;
+}
+
+.booking-class-form {
+  scroll-margin-top: 16px;
+  max-width: 100%;
+}
+
+.schedule-dates {
+  display: grid;
+  grid-template-columns: minmax(188px, .9fr) minmax(0, 4fr);
+  align-items: stretch;
+  gap: 14px;
+  margin-bottom: 26px;
+  padding: 13px;
+  border: 1px solid var(--club-line);
+  border-radius: 17px;
+  background: var(--club-surface);
+}
+
+.schedule-date-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  align-content: center;
+}
+
+.schedule-all-dates,
+.schedule-date-grid button {
+  min-width: 0;
+  min-height: 39px;
+  border: 1px solid var(--club-line);
+  border-radius: 10px;
+  color: var(--club-ink);
+  background: #f8f9f5;
+  text-align: center;
+  transition: background-color .15s, border-color .15s;
+}
+
+.schedule-all-dates {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 8px;
+  font-size: .78rem;
+  font-weight: 700;
+}
+
+.schedule-all-dates svg { flex-shrink: 0; }
+
+.schedule-date-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.schedule-date-grid button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 5px;
+  min-height: 62px;
+  padding-block: 5px;
+}
+
+.schedule-date-grid button span {
+  font-size: clamp(.64rem, 1.1vw, .78rem);
+  color: var(--club-muted);
+}
+
+.schedule-date-grid button strong {
+  font-size: clamp(.74rem, 1.7vw, 1.15rem);
+  font-weight: 750;
+  letter-spacing: -.035em;
+  font-variant-numeric: tabular-nums;
+}
+
+.schedule-all-dates:hover,
+.schedule-date-grid button:hover { background: #eaf1e3; }
+
+.schedule-all-dates[aria-pressed='true'],
+.schedule-date-grid button[aria-pressed='true'] { background: var(--club-lime); border-color: #c0d96c; }
+
+.schedule-date-picker {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 4px;
+  min-width: 0;
+  color: var(--club-muted);
+  font-size: .72rem;
+  font-weight: 650;
+}
+
+.schedule-date-picker span { flex-shrink: 0; }
+
+.schedule-date-picker input[type='date'] {
+  min-height: 30px;
+  min-width: 106px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--club-ink);
+  font-size: .74rem;
+}
+
+.schedule-results-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-bottom: 14px;
+}
+
+.schedule-results-heading h2,
+.attendance-log h2 {
+  font-size: clamp(1.15rem, 2.2vw, 1.42rem);
+  font-weight: 800;
+  letter-spacing: -.038em;
+}
+
+.schedule-results-heading > span { color: var(--club-muted); font-size: .81rem; font-weight: 650; }
+
+.schedule-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 244px), 1fr));
+  gap: 17px;
+}
+
+.schedule-class-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--club-surface);
+  border: 1px solid var(--club-line);
+  border-radius: 17px;
+  box-shadow: 0 6px 20px #1d352012;
+}
+
+.schedule-class-photo {
+  position: relative;
+  aspect-ratio: 1.92;
+  overflow: hidden;
+  background: #23362b url('/gym-interior.webp') center / cover;
+}
+
+.schedule-class-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 44%;
+}
+
+.schedule-status {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 28px;
+  background: #f7faed;
+  color: #1e3c29;
+  font-size: .71rem;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.schedule-status.booked { background: var(--club-lime); color: var(--club-forest); }
+.schedule-status.unavailable:not(.booked) { background: #f3f4ef; color: #505852; }
+.schedule-status-dot { width: 7px; height: 7px; border-radius: 50%; background: #38945f; }
+.schedule-status.unavailable .schedule-status-dot { background: #6a756d; }
+
+.schedule-card-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 17px;
+}
+
+.schedule-class-name h3 {
+  overflow-wrap: anywhere;
+  font-size: clamp(1.07rem, 1.75vw, 1.27rem);
+  line-height: 1.22;
+  font-weight: 800;
+  letter-spacing: -.035em;
+}
+
+.schedule-class-name p { margin-top: 5px; overflow-wrap: anywhere; color: var(--club-muted); font-size: .83rem; }
+
+.schedule-class-time {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 13px;
+  padding-block: 11px;
+  border-block: 1px solid #e6ebe2;
+  color: #344a3d;
+  font-size: .79rem;
+  font-weight: 600;
+}
+
+.schedule-class-time > span,
+.schedule-capacity > div {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.schedule-class-time svg, .schedule-capacity svg, .activity-time svg { color: #536e5e; flex-shrink: 0; }
+
+.schedule-capacity {
+  display: grid;
+  gap: 7px;
+  margin-top: auto;
+  color: var(--club-muted);
+  font-size: .75rem;
+}
+
+.schedule-capacity progress {
+  width: 100%;
+  height: 5px;
+  overflow: hidden;
+  appearance: none;
+  border: 0;
+  border-radius: 10px;
+  background: #e8ede5;
+  color: #8aaf49;
+}
+
+.schedule-capacity progress::-webkit-progress-bar { background: #e8ede5; }
+.schedule-capacity progress::-webkit-progress-value { background: #8aaf49; border-radius: 10px; }
+.schedule-capacity progress::-moz-progress-bar { background: #8aaf49; border-radius: 10px; }
+
+.schedule-card-body .schedule-book-action { width: 100%; min-height: 41px; }
+.booking-workspace .schedule-book-action.primary { background: var(--club-forest); color: #fff; }
+.booking-workspace .schedule-book-action.primary:hover:enabled { background: #294134; }
+.schedule-staff-actions > .button { flex: 1; min-height: 41px; }
+
+.booking-load-error {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 12px;
+}
+
+.booking-load-error .notice { flex: 1; margin: 0; }
+
+.activity-tabs {
+  display: flex;
+  gap: 4px;
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 17px;
+  padding: 4px;
+  border: 1px solid var(--club-line);
+  border-radius: 12px;
+  background: var(--club-surface);
+}
+
+.activity-tabs a {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 39px;
+  padding: 7px 13px;
+  border-radius: 8px;
+  color: var(--club-muted);
+  font-size: .83rem;
+  font-weight: 700;
+}
+
+.activity-tabs svg { flex-shrink: 0; }
+.activity-tabs a:hover { background: #eef2e8; }
+.activity-tabs a.active { background: var(--club-lime); color: var(--club-forest); }
+
+.activity-list,
+.attendance-members {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  overflow: hidden;
+  border: 1px solid var(--club-line);
+  border-radius: 16px;
+  background: var(--club-surface);
+}
+
+.activity-list > li,
+.attendance-members > li {
+  display: grid;
+  align-items: center;
+  gap: 15px;
+  min-width: 0;
+  padding: 13px 17px;
+}
+
+.activity-list > li { grid-template-columns: 70px minmax(0, 1fr) 140px auto; }
+.attendance-list > li, .attendance-members > li { grid-template-columns: 43px minmax(0, 1fr) auto; }
+.activity-list > li + li, .attendance-members > li + li { border-top: 1px solid var(--club-line); }
+.activity-thumbnail { width: 70px; height: 57px; object-fit: cover; border-radius: 8px; }
+
+.activity-item-name {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: .93rem;
+}
+
+.activity-item-name strong { font-weight: 750; }
+.activity-item-name > span { color: var(--club-muted); font-size: .8rem; }
+
+.activity-time {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-variant-numeric: tabular-nums;
+  color: var(--club-muted);
+  font-size: .8rem;
+  font-weight: 600;
+}
+
+.attendance-search {
+  display: grid;
+  gap: 15px;
+  margin-bottom: 16px;
+  padding: clamp(15px, 2.5vw, 24px);
+  border-radius: 17px;
+  color: #fff;
+  background: var(--club-forest);
+}
+
+.attendance-search-title { display: flex; align-items: center; gap: 9px; }
+.attendance-search-title h2 { font-size: 1.13rem; font-weight: 750; letter-spacing: -.025em; }
+
+.attendance-search-title > span,
+.attendance-user-icon {
+  display: grid;
+  place-items: center;
+  width: 43px;
+  height: 43px;
+  border-radius: 10px;
+  color: #2d4b37;
+  background: #eaf0e5;
+  font-size: .92rem;
+  font-weight: 750;
+}
+
+.attendance-search-title > span { width: 34px; height: 34px; color: var(--club-forest); background: var(--club-lime); }
+.attendance-search-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.attendance-search-results { margin-bottom: 23px; }
+.attendance-log h2 { margin: 24px 0 12px; }
+
+@media (max-width: 1050px) {
+  .schedule-dates { grid-template-columns: minmax(0, 1fr); }
+  .schedule-date-controls { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+}
+
+@media (max-width: 650px) {
+  .schedule-hero { min-height: 176px; padding: 20px; border-radius: 17px; }
+  .schedule-hero p { font-size: .84rem; }
+  .schedule-dates { margin-bottom: 21px; padding: 10px; gap: 9px; }
+  .activity-list > li, .attendance-members > li { gap: 9px; padding: 12px; }
+  .activity-list > li { grid-template-columns: 52px minmax(0, 1fr) auto; }
+  .activity-thumbnail { width: 52px; height: 49px; }
+  .activity-list:not(.attendance-list) .status { grid-column: 3; grid-row: 1; }
+  .activity-list:not(.attendance-list) .activity-time { grid-column: 2 / -1; }
+  .attendance-list > li, .attendance-members > li { grid-template-columns: 38px minmax(0, 1fr) auto; }
+  .attendance-user-icon { width: 38px; height: 38px; }
+}
+
+@media (max-width: 450px) {
+  .schedule-hero { flex-direction: column; align-items: flex-start; justify-content: space-between; }
+  .schedule-date-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .schedule-date-grid button { min-height: 51px; }
+  .schedule-date-picker span { display: none; }
+  .attendance-search-form { grid-template-columns: minmax(0, 1fr); }
+  .attendance-search-form .button { justify-self: start; }
+  .attendance-members .button svg { display: none; }
+}

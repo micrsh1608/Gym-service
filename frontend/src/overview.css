@@ -1,0 +1,309 @@
+.overview {
+  --overview-forest: #111b17;
+  --overview-lime: #daf675;
+  --overview-ink: #16211b;
+  --overview-muted: #536359;
+  --overview-border: #dfe6dc;
+  --overview-surface: #f6f7f2;
+  --overview-soft: #eaf0e2;
+  container: overview / inline-size;
+  display: grid;
+  gap: 1.25rem;
+  color: var(--overview-ink);
+}
+
+.overview-hero {
+  display: grid;
+  align-items: end;
+  min-height: 20.5rem;
+  padding: clamp(1.5rem, 4vw, 3.25rem);
+  border-radius: 1.5rem;
+  background-color: var(--overview-forest);
+  background-image: linear-gradient(90deg, #0b1712 0%, #0b1712ee 29%, #0b1712a3 59%, #0b171224 100%), url('/gym-strength.webp');
+  background-position: center, 62% 52%;
+  background-size: cover;
+  color: #fff;
+}
+
+.overview-hero-content {
+  display: grid;
+  justify-items: start;
+  gap: .85rem;
+  min-width: 0;
+  max-width: 41rem;
+}
+
+.overview-date {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  color: #e3ecc9;
+  font-size: .82rem;
+  font-weight: 600;
+}
+
+.overview-date svg { flex: none; }
+
+.overview-hero h1 {
+  font-size: clamp(2.05rem, 4.4vw, 3.65rem);
+  font-weight: 800;
+  letter-spacing: -.055em;
+  line-height: 1.12;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.overview-hero p {
+  max-width: 31rem;
+  color: #e3e9df;
+  font-size: clamp(.92rem, 1.5vw, 1.06rem);
+  line-height: 1.6;
+}
+
+.overview-hero-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .6rem;
+  min-height: 2.95rem;
+  margin-top: .45rem;
+  padding: .55rem 1.05rem;
+  border-radius: .78rem;
+  background: var(--overview-lime);
+  color: var(--overview-forest);
+  font-size: .86rem;
+  font-weight: 800;
+}
+
+.overview-hero-action:hover { background: #e7faa6; }
+.overview-hero-action:focus-visible { outline-color: #e7faa6; }
+
+.overview-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .9rem;
+}
+
+.overview-card {
+  min-width: 0;
+  border: 1px solid var(--overview-border);
+  border-radius: 1.18rem;
+  background: #fff;
+}
+
+.overview-metric {
+  display: grid;
+  justify-items: start;
+  padding: clamp(.9rem, 2vw, 1.32rem);
+  gap: .52rem;
+}
+
+.overview-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 2.65rem;
+  height: 2.65rem;
+  border-radius: .8rem;
+  background: var(--overview-soft);
+  color: #2f4936;
+}
+
+.overview-metric dt {
+  display: grid;
+  justify-items: start;
+  grid-template-rows: auto minmax(2.25rem, auto);
+  gap: .45rem;
+  color: var(--overview-muted);
+  font-size: .8rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.overview-metric dt span:last-child { align-self: end; }
+
+.overview-metric dd {
+  font-size: clamp(1.88rem, 3.7vw, 2.55rem);
+  font-weight: 800;
+  letter-spacing: -.05em;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.overview-schedule,
+.overview-plan { padding: clamp(.95rem, 2.4vw, 1.5rem); }
+
+.overview-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .65rem 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.05rem;
+}
+
+.overview-card-header h2 {
+  font-size: clamp(1.15rem, 2.1vw, 1.45rem);
+  font-weight: 800;
+  letter-spacing: -.042em;
+  line-height: 1.3;
+}
+
+.overview-text-link {
+  display: inline-flex;
+  align-items: center;
+  gap: .48rem;
+  min-height: 2.15rem;
+  width: fit-content;
+  color: #34523b;
+  font-size: .82rem;
+  font-weight: 800;
+}
+
+.overview-text-link svg { flex: none; }
+.overview-text-link:hover { text-decoration: underline; text-underline-offset: .23em; }
+
+.overview-class-list { list-style: none; }
+
+.overview-class-row {
+  display: grid;
+  grid-template-columns: 3.3rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .65rem .9rem;
+  border-top: 1px solid var(--overview-border);
+  padding: .9rem 0;
+}
+
+.overview-class-row:last-child { padding-bottom: 0; }
+
+.overview-class-date {
+  display: grid;
+  place-content: center;
+  gap: .16rem;
+  min-height: 3.25rem;
+  border-radius: .66rem;
+  background: var(--overview-surface);
+  color: var(--overview-muted);
+  text-align: center;
+  line-height: 1.1;
+}
+
+.overview-class-date strong {
+  color: var(--overview-ink);
+  font-size: 1.24rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.055em;
+}
+
+.overview-class-date span { font-size: .63rem; font-weight: 600; }
+
+.overview-class-name h3 {
+  color: var(--overview-ink);
+  font-size: .94rem;
+  line-height: 1.4;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+.overview-class-name p {
+  margin-top: .19rem;
+  color: var(--overview-muted);
+  font-size: .77rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.overview-capacity,
+.overview-plan-status {
+  width: fit-content;
+  border-radius: 999px;
+  background: var(--overview-soft);
+  padding: .38rem .63rem;
+  color: #32543a;
+  font-size: .7rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.overview-capacity.is-full,
+.overview-plan-status { background: #eef0ea; color: #4c594e; }
+
+.overview-member-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.48fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 1.12rem;
+}
+
+.overview-member-side { display: grid; min-width: 0; gap: .9rem; }
+.overview-plan .overview-card-header { justify-content: flex-start; flex-wrap: nowrap; gap: .7rem; }
+.overview-plan-content { display: grid; gap: .6rem; }
+.overview-plan-status.is-active { background: #edf6d9; color: #345138; }
+
+.overview-plan-content h3 {
+  font-size: clamp(1.18rem, 2.3vw, 1.58rem);
+  font-weight: 800;
+  letter-spacing: -.045em;
+  line-height: 1.28;
+  overflow-wrap: anywhere;
+}
+
+.overview-plan-content p,
+.overview-plan-progress span { color: var(--overview-muted); font-size: .82rem; line-height: 1.5; }
+
+.overview-plan-progress { display: grid; gap: .45rem; margin-block: .3rem; }
+
+.overview-plan-progress progress {
+  width: 100%;
+  height: .45rem;
+  overflow: hidden;
+  appearance: none;
+  border: none;
+  border-radius: 99px;
+  background: #e9efe5;
+  color: #527048;
+}
+
+.overview-plan-progress progress::-webkit-progress-bar { background: #e9efe5; }
+.overview-plan-progress progress::-webkit-progress-value { border-radius: 99px; background: #527048; }
+.overview-plan-progress progress::-moz-progress-bar { border-radius: 99px; background: #527048; }
+
+.overview-history {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .7rem;
+  padding: .9rem;
+}
+
+.overview-history:hover { border-color: #afc1ab; background: var(--overview-surface); }
+.overview-history strong { display: block; font-size: .9rem; font-weight: 800; }
+.overview-history small { display: block; margin-top: .15rem; color: var(--overview-muted); font-size: .74rem; }
+.overview-history > svg { color: #48634b; }
+
+.overview-load-issue { display: grid; justify-items: start; gap: .65rem; margin-bottom: .65rem; }
+.overview-load-issue .notice { width: 100%; margin: 0; }
+.overview-schedule .empty, .overview-plan .empty { min-height: 8rem; }
+
+@container overview (max-width: 48rem) {
+  .overview-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .overview-member-layout { grid-template-columns: minmax(0, 1fr); }
+}
+
+@container overview (max-width: 32rem) {
+  .overview-hero {
+    min-height: 16.9rem;
+    padding: 1.25rem;
+    border-radius: 1rem;
+    background-image: linear-gradient(90deg, #0b1712f2 0%, #0b1712d4 44%, #0b17128f 100%), url('/gym-strength.webp');
+    background-position: center, 66% center;
+  }
+  .overview-hero-content { gap: .64rem; }
+  .overview-metrics { gap: .65rem; }
+  .overview-metric { gap: .37rem; }
+  .overview-class-row { grid-template-columns: 3rem minmax(0, 1fr); gap: .28rem .65rem; }
+  .overview-class-date { grid-row: span 2; align-self: stretch; }
+  .overview-capacity { grid-column: 2; }
+}

@@ -1,9 +1,9 @@
-import { Activity, AlertCircle, Inbox, LoaderCircle } from 'lucide-react';
+import { Activity, AlertCircle, CircleCheck, Inbox, LoaderCircle } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { errorText } from './api';
 
 export function Brand() {
-  return <div className="brand"><span className="brand-icon"><Activity size={24} /></span><span>Gym<span>Flow</span></span></div>;
+  return <div className="brand"><span className="brand-icon"><Activity size={24} strokeWidth={2.5} aria-hidden="true" /></span><span>Gym<span>Flow</span></span></div>;
 }
 
 export function Heading({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
@@ -11,15 +11,16 @@ export function Heading({ title, subtitle, actions }: { title: string; subtitle?
 }
 
 export function Notice({ message, good = false }: { message: string; good?: boolean }) {
-  return <div className={`notice ${good ? 'notice-good' : ''}`} role={good ? 'status' : 'alert'}><AlertCircle size={19} />{message}</div>;
+  const Icon = good ? CircleCheck : AlertCircle;
+  return <div className={`notice ${good ? 'notice-good' : ''}`} role={good ? 'status' : 'alert'}><Icon size={19} aria-hidden="true" />{message}</div>;
 }
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <div className="empty"><Inbox size={26} /><p>{children}</p></div>;
+  return <div className="empty"><span className="empty-icon"><Inbox size={22} aria-hidden="true" /></span><p>{children}</p></div>;
 }
 
 export function Busy() {
-  return <div className="empty" role="status"><LoaderCircle className="spin" size={23} /><p>Đang tải dữ liệu…</p></div>;
+  return <div className="empty" role="status"><span className="empty-icon"><LoaderCircle className="spin" size={22} aria-hidden="true" /></span><p>Đang tải dữ liệu…</p></div>;
 }
 
 export function Status({ status }: { status: string }) {
