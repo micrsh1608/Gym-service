@@ -1,0 +1,164 @@
+name: gymflow
+
+x-backend: &backend
+  restart: unless-stopped
+  command: ["sh", "-ec", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log"]
+  healthcheck:
+    test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+    interval: 5s
+    timeout: 4s
+    retries: 12
+    start_period: 10s
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+x-payment-environment: &payment-environment
+  APP_ENV: ${APP_ENV:-development}
+  DATABASE_URL: postgresql+psycopg://gym_payment:${PAYMENT_DB_PASSWORD:?Run python scripts/setup_dev.py}@postgres:5432/gym_payment
+  JWT_PUBLIC_KEY_FILE: /run/gymflow/keys/jwt-public.pem
+  MEMBERSHIP_PAYMENT_TOKEN: ${MEMBERSHIP_PAYMENT_TOKEN:?Run python scripts/setup_dev.py}
+  RABBITMQ_URL: amqp://gymflow:${RABBITMQ_PASSWORD:?Run python scripts/setup_dev.py}@rabbitmq:5672/
+  PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-MOCK}
+  APP_WEB_BASE_URL: ${APP_WEB_BASE_URL:-http://localhost:8080}
+  VNPAY_TMN_CODE: ${VNPAY_TMN_CODE:-}
+  VNPAY_HASH_SECRET: ${VNPAY_HASH_SECRET:-}
+  VNPAY_RETURN_URL: ${VNPAY_RETURN_URL:-}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Run python scripts/setup_dev.py}
+      MEMBERSHIP_DB_PASSWORD: ${MEMBERSHIP_DB_PASSWORD:?Run python scripts/setup_dev.py}
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:?Run python scripts/setup_dev.py}
+      BOOKING_DB_PASSWORD: ${BOOKING_DB_PASSWORD:?Run python scripts/setup_dev.py}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/postgres/init-databases.sh:/docker-entrypoint-initdb.d/01-gymflow.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 10s
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    hostname: rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: gymflow
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Run python scripts/setup_dev.py}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 16
+      start_period: 15s
+
+  membership:
+    <<: *backend
+    build: ./services/membership
+    image: gymflow-membership
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      DATABASE_URL: postgresql+psycopg://gym_membership:${MEMBERSHIP_DB_PASSWORD:?Run python scripts/setup_dev.py}@postgres:5432/gym_membership
+      JWT_PUBLIC_KEY_FILE: /run/gymflow/keys/jwt-public.pem
+      JWT_PRIVATE_KEY_FILE: /run/gymflow/keys/jwt-private.pem
+      MEMBERSHIP_PAYMENT_TOKEN: ${MEMBERSHIP_PAYMENT_TOKEN:?Run python scripts/setup_dev.py}
+      BOOKING_MEMBERSHIP_TOKEN: ${BOOKING_MEMBERSHIP_TOKEN:?Run python scripts/setup_dev.py}
+      PAYMENT_BASE_URL: http://payment:8000
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+      FIREBASE_STORAGE_BUCKET: ${FIREBASE_STORAGE_BUCKET:-}
+    volumes:
+      - ./.secrets/jwt-public.pem:/run/gymflow/keys/jwt-public.pem:ro
+      - ./.secrets/jwt-private.pem:/run/gymflow/keys/jwt-private.pem:ro
+
+  payment:
+    <<: *backend
+    build: ./services/payment
+    image: gymflow-payment
+    environment: *payment-environment
+    volumes:
+      - ./.secrets/jwt-public.pem:/run/gymflow/keys/jwt-public.pem:ro
+
+  booking:
+    <<: *backend
+    build: ./services/booking
+    image: gymflow-booking
+    environment:
+      DATABASE_URL: postgresql+psycopg://gym_booking:${BOOKING_DB_PASSWORD:?Run python scripts/setup_dev.py}@postgres:5432/gym_booking
+      JWT_PUBLIC_KEY_FILE: /run/gymflow/keys/jwt-public.pem
+      BOOKING_MEMBERSHIP_TOKEN: ${BOOKING_MEMBERSHIP_TOKEN:?Run python scripts/setup_dev.py}
+      MEMBERSHIP_BASE_URL: http://membership:8000
+    volumes:
+      - ./.secrets/jwt-public.pem:/run/gymflow/keys/jwt-public.pem:ro
+
+  payment-outbox-worker:
+    image: gymflow-payment
+    pull_policy: never
+    restart: unless-stopped
+    command: ["python", "-m", "app.worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://gym_payment:${PAYMENT_DB_PASSWORD:?Run python scripts/setup_dev.py}@postgres:5432/gym_payment
+      RABBITMQ_URL: amqp://gymflow:${RABBITMQ_PASSWORD:?Run python scripts/setup_dev.py}@rabbitmq:5672/
+    depends_on:
+      payment:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  membership-consumer:
+    image: gymflow-membership
+    pull_policy: never
+    restart: unless-stopped
+    command: ["python", "-m", "app.consumer"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://gym_membership:${MEMBERSHIP_DB_PASSWORD:?Run python scripts/setup_dev.py}@postgres:5432/gym_membership
+      RABBITMQ_URL: amqp://gymflow:${RABBITMQ_PASSWORD:?Run python scripts/setup_dev.py}@rabbitmq:5672/
+    depends_on:
+      membership:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    image: gymflow-frontend
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  gateway:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8080}:8080"
+      - "127.0.0.1:${CALLBACK_PORT:-8081}:8081"
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      membership:
+        condition: service_healthy
+      payment:
+        condition: service_healthy
+      booking:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+volumes:
+  postgres-data:
+  rabbitmq-data:

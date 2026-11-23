@@ -1,0 +1,60 @@
+{
+	admin off
+	auto_https off
+}
+
+:8080 {
+	encode zstd gzip
+	request_header -X-Service-Token
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options DENY
+		Content-Security-Policy "default-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+	}
+	@api path /api /api/*
+	header @api Cache-Control no-store
+
+	handle /health {
+		respond `{"status":"ok","service":"gateway"}` 200
+	}
+
+	@membership path /api/auth/* /api/profile/* /api/members /api/members/* /api/plans /api/plans/* /api/subscriptions/*
+	handle @membership {
+		reverse_proxy membership:8000
+	}
+
+	@payment path /api/payments /api/payments/*
+	handle @payment {
+		reverse_proxy payment:8000
+	}
+
+	@booking path /api/classes /api/classes/* /api/bookings/* /api/attendance /api/attendance/*
+	handle @booking {
+		reverse_proxy booking:8000
+	}
+
+	@private path /internal /internal/* /api /api/* /docs /redoc /openapi.json
+	handle @private {
+		respond 404
+	}
+
+	handle {
+		reverse_proxy frontend:80
+	}
+}
+
+:8081 {
+	request_header -X-Service-Token
+	header Cache-Control no-store
+	@callback {
+		method GET
+		path /api/payments/vnpay/ipn /api/payments/vnpay/return
+	}
+	handle @callback {
+		reverse_proxy payment:8000
+	}
+	handle {
+		respond 404
+	}
+}

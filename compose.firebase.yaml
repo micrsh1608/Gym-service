@@ -1,0 +1,10 @@
+services:
+  membership:
+    environment:
+      FIREBASE_CREDENTIALS_FILE: /run/secrets/firebase-service-account
+    secrets:
+      - firebase-service-account
+
+secrets:
+  firebase-service-account:
+    file: ${FIREBASE_CREDENTIALS_SOURCE:?Set the path to the Firebase service account JSON}
