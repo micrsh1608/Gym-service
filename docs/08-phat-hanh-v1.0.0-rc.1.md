@@ -10,7 +10,9 @@ Bản phát hành thử dành cho phần bảo vệ mốc 03–05/12. Demo mặc
 | SHA-256 của ZIP | `3f3359f771d7f02b64aae06819f6435c93e0ef087e100a92f98a553235e78ac5` |
 | Bản dựng demo | [GymFlow cục bộ](http://localhost:8080) |
 | Mã nguồn | [GymFlow-v1.0.0-rc.1-source.zip](../deliverables/GymFlow-v1.0.0-rc.1-source.zip) |
-| Hồ sơ đi kèm | [Báo cáo Word](../deliverables/GymFlow-Bao-Cao.docx) · [Slide PowerPoint](../deliverables/GymFlow-Bao-Ve.pptx) · [Kịch bản demo và storyboard](../deliverables/GymFlow-Kich-Ban-Demo.md) · [Log chọn lọc](../deliverables/GymFlow-Ket-Qua-RC1.txt) |
+| Hồ sơ đi kèm | [Báo cáo Word RC1](../deliverables/GymFlow-Bao-Cao.docx) · [Log chọn lọc](../deliverables/GymFlow-Ket-Qua-RC1.txt) |
+
+Bản slide và kịch bản dùng cho RC1 có trong commit `4ce196d`. Hồ sơ bảo vệ hiện tại dùng [kịch bản và kết quả nghiệm thu v1.0.0](../deliverables/GymFlow-Kich-Ban-Demo.md).
 
 ## Kết quả hồi quy
 

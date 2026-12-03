@@ -68,9 +68,15 @@ class Client:
 
 def test_member(client: Client):
     email = f"smoke-{uuid4().hex[:12]}@example.org"
-    client.call("/api/auth/register", method="POST", payload={
-        "email": email, "password": client.password, "display_name": "GymFlow smoke test",
+    staff_token = client.login("staff@gymflow.test")["access_token"]
+    temp_password = f"Tmp!{uuid4().hex[:12]}"
+    client.call("/api/members", method="POST", token=staff_token, payload={
+        "email": email, "password": temp_password, "display_name": "GymFlow smoke test",
     }, expected=201)
+    limited = client.login(email, temp_password)
+    client.call("/api/auth/change-password", method="POST", token=limited["access_token"], payload={
+        "old_password": temp_password, "new_password": client.password,
+    }, expected=204)
     return client.login(email)
 
 
@@ -99,7 +105,7 @@ def wait_for_purchase(client: Client, token: str, purchase_id: str, status: str)
 
 def prepare_purchase(client: Client, token: str, plan_id: str):
     purchase = client.call("/api/subscriptions/purchases", method="POST", token=token,
-        payload={"plan_id": plan_id}, key=uuid4(), expected=201)[1]
+        payload={"plan_id": plan_id, "payment_method": "MOCK"}, key=uuid4(), expected=201)[1]
     payment = f"/api/payments/{purchase['payment_order_id']}"
     checkout = client.call(f"{payment}/checkout", method="POST", token=token)[1]
     assert checkout["provider"] == "MOCK"
@@ -111,10 +117,45 @@ def complete_mock(client: Client, token: str, payment: str, outcome: str):
         payload={"outcome": outcome})[1]
 
 
-def schedule_payload(name: str, coach: str, start: datetime, capacity: int):
+def group_class_plan(plans):
+    return next(plan for plan in plans if plan.get("allows_group_classes", True))
+
+
+def trainer_for(client: Client, admin_token: str, name: str, specialization: str = "Lớp tập nhóm") -> str:
+    offset = 0
+    while True:
+        query = urlencode({"q": name, "limit": 100, "offset": offset})
+        page = client.call(f"/api/trainers?{query}", token=admin_token)[1]
+        match = next((item for item in page["items"] if item["full_name"] == name), None)
+        if match:
+            return match["id"]
+        offset += len(page["items"])
+        if not page["items"] or offset >= page["total"]:
+            break
+    return client.call("/api/trainers", method="POST", token=admin_token, expected=201,
+        payload={"full_name": name, "specialization": specialization})[1]["id"]
+
+
+def room_for(client: Client, admin_token: str, name: str, capacity: int = 20) -> str:
+    offset = 0
+    while True:
+        query = urlencode({"q": name, "limit": 100, "offset": offset})
+        page = client.call(f"/api/rooms?{query}", token=admin_token)[1]
+        match = next((item for item in page["items"] if item["name"].lower() == name.lower()), None)
+        if match:
+            return match["id"]
+        offset += len(page["items"])
+        if not page["items"] or offset >= page["total"]:
+            break
+    return client.call("/api/rooms", method="POST", token=admin_token, expected=201,
+        payload={"name": name, "capacity": capacity, "description": "Phòng tập nhóm GymFlow"})[1]["id"]
+
+
+def schedule_payload(name: str, trainer_id: str, room_id: str, start: datetime, capacity: int):
     return {
         "name": name,
-        "instructor": coach,
+        "trainer_id": trainer_id,
+        "room_id": room_id,
         "starts_at": start.isoformat(),
         "ends_at": (start + timedelta(minutes=55)).isoformat(),
         "capacity": capacity,
@@ -128,13 +169,15 @@ def seed_classes(client: Client) -> None:
     query = urlencode({"from": beginning.isoformat(), "to": (beginning + timedelta(days=1)).isoformat(), "limit": 100})
     classes = client.call(f"/api/classes?{query}")[1]["items"]
     names = {item["name"] for item in classes}
-    for name, coach, hour, capacity in (
-        ("Yoga phục hồi", "Minh Anh", 8, 12),
-        ("Strength Foundation", "Hoàng Nam", 17, 8),
-        ("HIIT toàn thân", "Thu Hà", 19, 1),
+    for name, coach, specialty, room_name, hour, capacity in (
+        ("Yoga phục hồi", "Minh Anh", "Yoga", "Studio A", 8, 12),
+        ("Strength Foundation", "Hoàng Nam", "Sức mạnh", "Studio B", 17, 8),
+        ("HIIT toàn thân", "Thu Hà", "HIIT", "Studio A", 19, 1),
     ):
         if name not in names:
-            payload = schedule_payload(name, coach, beginning.replace(hour=hour), capacity)
+            trainer_id = trainer_for(client, admin, coach, specialty)
+            room_id = room_for(client, admin, room_name, max(20, capacity))
+            payload = schedule_payload(name, trainer_id, room_id, beginning.replace(hour=hour), capacity)
             client.call("/api/classes", method="POST", payload=payload, token=admin, expected=201)
     print("Demo classes are ready.")
 
@@ -148,29 +191,34 @@ def smoke(client: Client, callback: Client) -> None:
     with build_opener(ProxyHandler({})).open(client.base_url + "/api/plans", timeout=8) as plans_response:
         assert plans_response.headers["Cache-Control"] == "no-store"
     client.call("/internal/payment-orders", method="POST", payload={}, expected=404)
-    callback.call("/api/plans", expected=404)
+    for path in ("/api/plans", "/api/staff", "/api/trainers", "/docs", "/internal/accounts/any/status"):
+        callback.call(path, expected=404)
     callback.call("/api/payments/vnpay/ipn", method="POST", expected=404)
     print("PASS gateway routing, SPA fallback and callback-only listener")
 
     staff = client.login("staff@gymflow.test")["access_token"]
+    admin = client.login("admin@gymflow.test")["access_token"]
     member1 = client.login("member1@gymflow.test")
     member2 = client.login("member2@gymflow.test")
     expired = client.login("expired@gymflow.test")
     new_member = test_member(client)
     member = new_member["access_token"]
     plans = client.call("/api/plans")[1]["items"]
-    plan = plans[0]
+    plan = group_class_plan(plans)
     client.call("/api/plans", method="POST", payload={"name": "Forbidden plan", "amount_vnd": 1,
         "duration_days": 1, "is_active": True}, token=member, expected=403)
     print("PASS account registration, sign-in and role protection")
 
     key = uuid4()
     purchases = "/api/subscriptions/purchases"
-    params = {"method": "POST", "token": member, "payload": {"plan_id": plan["id"]}, "key": key}
+    params = {"method": "POST", "token": member,
+        "payload": {"plan_id": plan["id"], "payment_method": "MOCK"}, "key": key}
     created = client.call(purchases, expected=201, **params)[1]
     replay = client.call(purchases, **params)[1]
     assert created["id"] == replay["id"] and created["payment_order_id"] == replay["payment_order_id"]
-    conflict = client.call(purchases, expected=409, **(params | {"payload": {"plan_id": plans[1]["id"]}}))[1]
+    another = next(item for item in plans if item["id"] != plan["id"])
+    conflict = client.call(purchases, expected=409, **(params | {
+        "payload": {"plan_id": another["id"], "payment_method": "MOCK"}}))[1]
     assert conflict["error"]["code"] == "IDEMPOTENCY_CONFLICT"
     client.call(f"/api/subscriptions/me/{created['id']}", token=member1["access_token"], expected=404)
     payment = f"/api/payments/{created['payment_order_id']}"
@@ -179,11 +227,15 @@ def smoke(client: Client, callback: Client) -> None:
     assert snapshot["amount_vnd"] == plan["amount_vnd"] and snapshot["status"] == "PENDING"
     assert client.call(f"{payment}/checkout", method="POST", token=member)[1]["provider"] == "MOCK"
     pending = complete_mock(client, member, payment, "TIMEOUT")
-    assert pending["status"] == "PENDING"
+    assert pending["status"] == "REVIEW"
+    client.call(f"{payment}/retry", method="POST", token=member, expected=409)
+    client.call(f"{payment}/cancel", method="POST", token=member, expected=409)
     assert get_purchase(client, member, created["id"])["status"] == "PENDING_PAYMENT"
     print("PASS price snapshot, idempotent purchase, ownership and Mock timeout")
 
-    payload = schedule_payload(f"Smoke {uuid4().hex[:8]}", "GymFlow QA", datetime.now(VIETNAM) + timedelta(hours=2), 1)
+    trainer_id = trainer_for(client, admin, "GymFlow QA")
+    room_id = room_for(client, admin, "QA Studio", 10)
+    payload = schedule_payload(f"Smoke {uuid4().hex[:8]}", trainer_id, room_id, datetime.now(VIETNAM) + timedelta(hours=2), 1)
     class_id = client.call("/api/classes", method="POST", token=staff, payload=payload, expected=201)[1]["id"]
     path = f"/api/classes/{class_id}/book"
     try:
@@ -231,10 +283,10 @@ def smoke(client: Client, callback: Client) -> None:
     assert renewal_end - renewal_start == timedelta(days=plan["duration_days"])
     declined, declined_payment = prepare_purchase(client, member, plan["id"])
     assert complete_mock(client, member, declined_payment, "FAILURE")["status"] == "FAILED"
-    assert get_purchase(client, member, declined["id"])["status"] == "PENDING_PAYMENT"
+    failed = wait_for_purchase(client, member, declined["id"], "PAYMENT_FAILED")
+    assert failed["starts_at"] is None and failed["ends_at"] is None
     print("PASS consecutive renewal, preserved duration and failed payment without activation")
 
-    admin = client.login("admin@gymflow.test")["access_token"]
     stats = client.call("/api/classes/stats", token=admin)[1]
     assert stats["scheduled_class_count"] >= 0 and stats["booked_count"] >= 0
     client.call("/api/classes/stats", token=member, expected=403)

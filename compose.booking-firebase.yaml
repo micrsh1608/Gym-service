@@ -1,0 +1,11 @@
+services:
+  booking:
+    environment:
+      FIREBASE_STORAGE_BUCKET: ${BOOKING_FIREBASE_STORAGE_BUCKET:?Set the Booking Firebase bucket name}
+      FIREBASE_CREDENTIALS_FILE: /run/secrets/booking-firebase-service-account
+    secrets:
+      - booking-firebase-service-account
+
+secrets:
+  booking-firebase-service-account:
+    file: ${BOOKING_FIREBASE_CREDENTIALS_SOURCE:?Set the path to the Booking Firebase service account JSON}

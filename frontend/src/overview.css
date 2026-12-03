@@ -84,6 +84,9 @@
   gap: .9rem;
 }
 
+.overview-metric-section h2 { margin-bottom: 11px; font-size: 1.12rem; font-weight: 750; }
+.overview-metric dd.overview-money { font-size: clamp(1.16rem, 2.05vw, 1.75rem); }
+
 .overview-card {
   min-width: 0;
   border: 1px solid var(--overview-border);

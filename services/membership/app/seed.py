@@ -19,13 +19,44 @@ DEMO_USERS = (
     ("expired@gymflow.test", "Hội viên hết hạn", "MEMBER"),
 )
 DEMO_PLANS = (
-    ("plan-30", "Gói 30 ngày", 300_000, 30),
-    ("plan-90", "Gói 90 ngày", 750_000, 90),
+    (
+        "plan-basic",
+        "Basic",
+        300_000,
+        30,
+        "Tập tại phòng gym trong 30 ngày (có thể thanh toán thêm 50.000 đ để mở quyền đặt lớp).",
+        False,
+        0,
+        0,
+        False,
+    ),
+    (
+        "plan-standard",
+        "Standard",
+        900_000,
+        90,
+        "Tập gym và tham gia lớp nhóm trong 90 ngày (đặt trước 7 ngày, tối đa 3 lịch sắp tới, hỗ trợ danh sách chờ).",
+        True,
+        7,
+        3,
+        True,
+    ),
+    (
+        "plan-premium",
+        "Premium",
+        1_650_000,
+        180,
+        "Tập gym và tham gia lớp nhóm trong 180 ngày (đặt trước 14 ngày, tối đa 5 lịch sắp tới, hỗ trợ danh sách chờ).",
+        True,
+        14,
+        5,
+        True,
+    ),
 )
 DEMO_ENTITLEMENTS = (
     ("member1@gymflow.test", 1),
     ("member2@gymflow.test", 1),
-    ("expired@gymflow.test", 60),
+    ("expired@gymflow.test", 120),
 )
 
 
@@ -50,14 +81,23 @@ def seed_demo(database: Session, password: str) -> None:
         elif user.id != user_id or user.role != role:
             raise ValueError(f"Seed account {email} is already used outside the demo fixtures")
 
-    for key, name, amount, duration in DEMO_PLANS:
+    for key, name, amount, duration, description, allows_classes, advance_days, max_future, allows_wl in DEMO_PLANS:
         plan_id = demo_id(key)
         if database.get(Plan, plan_id) is None:
-            database.add(Plan(id=plan_id, name=name, amount_vnd=amount, duration_days=duration))
+            database.add(Plan(
+                id=plan_id,
+                name=name,
+                amount_vnd=amount,
+                duration_days=duration,
+                description=description,
+                allows_group_classes=allows_classes,
+                booking_advance_days=advance_days,
+                max_future_bookings=max_future,
+                allows_waitlist=allows_wl,
+            ))
     database.flush()
 
-    plan_id = demo_id("plan-30")
-    _, plan_name, amount, duration = DEMO_PLANS[0]
+    plan = database.get(Plan, demo_id("plan-standard"))
     now = utc_now()
     for email, days_ago in DEMO_ENTITLEMENTS:
         purchase_id = demo_id(f"subscription/{email}")
@@ -67,14 +107,20 @@ def seed_demo(database: Session, password: str) -> None:
                 Subscription(
                     id=purchase_id,
                     member_id=demo_id(email),
-                    plan_id=plan_id,
+                    plan_id=plan.id,
                     idempotency_key=purchase_id,
-                    plan_name_snapshot=plan_name,
-                    amount_vnd=amount,
-                    duration_days=duration,
+                    plan_name_snapshot=plan.name,
+                    amount_vnd=plan.amount_vnd,
+                    duration_days=plan.duration_days,
+                    allows_gym_snapshot=plan.allows_gym,
+                    allows_classes_snapshot=plan.allows_group_classes,
+                    booking_advance_days_snapshot=plan.booking_advance_days,
+                    max_future_bookings_snapshot=plan.max_future_bookings,
+                    allows_waitlist_snapshot=plan.allows_waitlist,
                     payment_status="PAID",
+                    fulfillment_status="FULFILLED",
                     starts_at=start,
-                    ends_at=start + timedelta(days=duration),
+                    ends_at=start + timedelta(days=plan.duration_days),
                 )
             )
 

@@ -11,11 +11,13 @@ from sqlalchemy.exc import OperationalError, SQLAlchemyError, TimeoutError
 from sqlalchemy.orm import sessionmaker
 from starlette.exceptions import HTTPException
 
-from . import accounts, avatar, plans, subscriptions
+from . import accounts, audit, auth_sessions, avatar, google_auth, notifications, pass_qr, plans, policies, staff, subscriptions
 from .auth import TokenKeys
+from .auth_email import SmtpEmailSender
 from .config import Settings
 from .database import make_engine
 from .errors import ApiError, error_response
+from .google_auth import GoogleIdTokenVerifier
 from .storage import configured_avatar_storage
 
 
@@ -28,6 +30,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         configuration = settings or Settings.from_env()
         application.state.settings = configuration
         application.state.keys = TokenKeys.load(configuration)
+        application.state.email_sender = SmtpEmailSender(configuration)
+        application.state.google_verifier = GoogleIdTokenVerifier()
         engine = make_engine(configuration.database_url)
         application.state.engine = engine
         application.state.sessions = sessionmaker(engine, expire_on_commit=False)
@@ -42,7 +46,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             engine.dispose()
 
-    application = FastAPI(title="GymFlow Membership", lifespan=lifespan)
+    application = FastAPI(title="GymFlow Membership", version="2.0.0", lifespan=lifespan)
 
     @application.middleware("http")
     async def correlation_middleware(request: Request, call_next):
@@ -102,9 +106,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"status": "ready", "service": "membership"}
 
     application.include_router(accounts.router)
+    application.include_router(auth_sessions.router)
+    application.include_router(google_auth.router)
+    application.include_router(pass_qr.router)
+    application.include_router(staff.router)
     application.include_router(avatar.router)
     application.include_router(plans.router)
     application.include_router(subscriptions.router)
+    application.include_router(notifications.router)
+    application.include_router(policies.router)
+    application.include_router(audit.router)
     return application
 
 

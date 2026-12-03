@@ -1,33 +1,43 @@
-# GymFlow — Rà soát bảo mật và đối soát thanh toán
+# GymFlow · Bảo mật và đối soát thanh toán (v1.0.1)
 
-Tài liệu bàn giao mốc 03–05/12/2026. Các ca hồi quy dùng khóa và dữ liệu thử. Phạm vi VNPay của bản phát hành là Sandbox.
+## 1. Xác thực, phân quyền và chống tấn công đăng nhập
 
-## Ranh giới xác thực
+- **Argon2 + JWT RS256**: Membership băm mật khẩu bằng Argon2id, phát hành JWT RS256 và gắn `token_version`. Khóa/mở tài khoản, tự đổi mật khẩu hoặc Admin cấp lại mật khẩu tạm (`POST /api/members/{id}/reset-password`, `/api/staff/{id}/reset-password`) đều tăng `token_version` trong DB để thu hồi ngay mọi phiên cũ trên cả 3 service.
+- **Rate limit đăng nhập bền vững (v1.0.1 — FIX-08)**: Bảng `login_rate_limits` trong PostgreSQL giới hạn cả cặp `(email, client_ip)` (`LOGIN_RATE_LIMIT_MAX_ATTEMPTS=5`, cửa sổ `LOGIN_RATE_LIMIT_WINDOW_SECONDS=900`, khóa `LOGIN_RATE_LIMIT_COOLDOWN_SECONDS=900`) và theo `client_ip` (`LOGIN_IP_RATE_LIMIT_MAX_ATTEMPTS=25`). Khi vượt ngưỡng trả `429 LOGIN_RATE_LIMITED` kèm header `Retry-After` mà không tiết lộ email có tồn tại hay không; trạng thái giữ nguyên sau khi restart service.
+- **Kiến trúc fail-closed khi Membership gián đoạn**: Payment và Booking gọi `GET /internal/accounts/{id}/status` (bảo vệ bởi service token riêng từng chiều gọi) để kiểm tra tài khoản còn hoạt động và đúng `token_version`. Khi Membership ngừng hoạt động hoàn toàn, các thao tác bảo vệ ở Payment/Booking trả `503 MEMBERSHIP_UNAVAILABLE` (fail-closed) thay vì tin mù quáng vào JWT chưa hết hạn; IPN từ VNPay, Outbox Worker và dữ liệu hiện hữu không bị ảnh hưởng.
+- **Ranh giới Gateway (Caddy)**: Loại bỏ `X-Service-Token` từ client ngoài, chặn `/internal/*` trên cổng `8080`, và cô lập cổng `8081` chỉ cho phép `GET /api/payments/vnpay/return` và `GET /api/payments/vnpay/ipn`.
 
-| Ranh giới | Cơ chế đang dùng | Kết quả cần kiểm tra |
-| --- | --- | --- |
-| Trình duyệt → API | Membership băm mật khẩu bằng Argon2id và phát JWT RS256 với hạn 30 phút. Mỗi service tự kiểm tra chữ ký, `iss`, `aud`, `exp`, `sub` và `role`. Payment yêu cầu đúng một Bearer token và audience `gymflow-api`. | Token thiếu, hết hạn, sai issuer hoặc audience trả `401`. Staff gọi API thanh toán của Member trả `403`. Member đọc đơn của hội viên khác trả `404`. |
-| Service → service | Membership dùng `MEMBERSHIP_PAYMENT_TOKEN` để tạo order. Booking dùng `BOOKING_MEMBERSHIP_TOKEN` để hỏi eligibility. Hai luồng dùng credential riêng. Payment chỉ nhận đúng một header `X-Service-Token` và so sánh giá trị theo thời gian hằng. | JWT hội viên gửi trực tiếp tới internal API thiếu credential service trả `401`. Gateway từ chối đường dẫn `/internal/*` và lược `X-Service-Token` khỏi request từ bên ngoài. |
-| Callback VNPay → Payment | Gateway callback chỉ định tuyến `GET` cho Return và IPN. Payment kiểm tra HMAC-SHA512, mã merchant, tham chiếu và số tiền snapshot trước khi đọc hoặc ghi kết quả. Response callback đặt `Cache-Control: no-store` và `Referrer-Policy: no-referrer`. | Return hợp lệ điều hướng tới origin đã cấu hình, chưa đổi trạng thái. IPN sai chữ ký hoặc sai số tiền giữ nguyên đơn. Hai IPN đồng thời chỉ tạo một event thành công. [Đặc tả VNPay PAY 2.1.0](https://sandbox.vnpayment.vn/apis/docs/thanh-toan-pay/pay.html) |
-| Checkout Mock → Payment | Provider cố định theo order. API xác nhận Mock yêu cầu đúng chủ đơn và chỉ hoạt động trong `development` hoặc `test` với `PAYMENT_PROVIDER=MOCK`. | Lịch sử hiển thị `MOCK`. Route xác nhận trả `404` ngoài môi trường được phép. Cổng callback công khai chỉ có hai route VNPay. |
+## 2. Nhật ký kiểm toán (Audit Logs — FIX-09)
 
-JWT đã cấp có thể còn hiệu lực đến hết 30 phút kể cả sau khi tài khoản bị vô hiệu hóa. Frontend lưu phiên trong `sessionStorage` để duy trì luồng chuyển hướng thanh toán. Payment chỉ nạp khóa công khai RSA tối thiểu 2048 bit. Một lỗi đọc hoặc định dạng khóa trả `503`, còn token không hợp lệ trả `401`. [Cách PyJWT xác minh claims](https://pyjwt.readthedocs.io/en/2.10.1/api.html)
+Cả ba service đều có bảng audit riêng (`membership_audit_logs`, `payment_audit_logs`, `booking_audit_logs`), ghi nguyên tử trong cùng transaction với thao tác nghiệp vụ (nếu transaction rollback thì không để lại audit rác) và chỉ cho phép **Admin** đọc qua:
+- `GET /api/audit/membership` (khóa/mở tài khoản, tạo/sửa staff, Admin reset mật khẩu, tạo/sửa/ngừng bán gói tập)
+- `GET /api/payments/admin/audit-logs` (xác nhận tiền mặt, hủy đơn, đối soát VNPay QueryDR, ghi nhận xử lý ngoại lệ đối soát)
+- `GET /api/audit/booking` (đóng phiên tập bất thường, điều chỉnh điểm danh lớp, hủy lớp, quản lý phòng tập)
 
-## Bí mật và cấu hình phát hành
+Tuyệt đối không ghi mật khẩu, JWT, `VNPAY_HASH_SECRET`, chuỗi ký hoặc credentials Firebase vào audit log hay ứng dụng log.
 
-- Chạy `python scripts/setup_dev.py` để sinh `.env` và cặp JWT cục bộ nếu chưa có. `git check-ignore -v -- .env .secrets/jwt-private.pem .secrets/firebase-admin.json` xác minh quy tắc ignore. `git ls-files -- .env .secrets` kiểm tra các tệp nhạy cảm đã được Git theo dõi. Không in nội dung `.env`, khóa riêng, DSN hay biến chứa token vào log và báo cáo.
-- JWT private key được mount cho Membership. Payment và Booking dùng public key. Các database có tài khoản riêng. `VNPAY_HASH_SECRET` dùng cho adapter Payment. Đường dẫn Firebase service account nằm ngoài source hoặc trong `.secrets` và Compose override chỉ mount cho Membership.
-- Khi nghiệm thu Sandbox với tài khoản được cấp, đặt `PAYMENT_PROVIDER=VNPAY`, `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET` và URL Return HTTPS. `APP_WEB_BASE_URL` phải trỏ về origin frontend của môi trường demo. Payment chỉ tạo checkout tới endpoint Sandbox chính thức. Nếu thiếu cấu hình xác thực hoặc URL Return không hợp lệ, checkout trả `503 PAYMENT_UNAVAILABLE` và không tạo attempt. Dùng cổng callback 8081 làm đích tunnel dành riêng cho Return/IPN. [Thiết lập tích hợp PAY](https://sandbox.vnpayment.vn/apis/docs/thanh-toan-pay/pay.html)
-- Payment ghi log theo route, HTTP status và `correlation_id`. Log callback lược query string, chữ ký và dữ liệu ngân hàng. Khi đối chiếu giữa service, dùng `correlation_id`, `payment_order_id` và `event_id` với dữ liệu mẫu.
+## 3. Thu tiền, đối soát VNPay QueryDR và xử lý ngoại lệ
 
-## Đối soát giao dịch chưa rõ kết quả
+1. **Tiền mặt (`CASH`)**: Xác nhận qua `POST /api/payments/{id}/cash/confirm` kèm `Idempotency-Key` UUID và đúng `received_amount_vnd`. Một đơn `CASH` chỉ sinh tối đa một biên nhận duy nhất (`cash_receipts`) và một sự kiện Outbox `payment.succeeded`.
+2. **VNPay IPN & QueryDR 2.1.0 (FIX-01 / FIX-02)**:
+   - Return (`GET /api/payments/vnpay/return`) chỉ xác minh chữ ký và chuyển hướng; tuyệt đối không chốt `PAID`.
+   - IPN và Admin QueryDR (`POST /api/payments/admin/orders/{id}/reconcile`) chia sẻ cùng nguyên tắc khóa hàng `SELECT ... FOR UPDATE` trên `payment_orders` và `payment_attempts`.
+   - QueryDR sử dụng checksum nối `|` bằng HMAC-SHA512 cho request (9 trường) và response (15 trường) theo tài liệu chính thức VNPay 2.1.0.
+   - Chỉ `ResponseCode="00" & TransactionStatus="00"` (kèm `TransactionType` hợp lệ, khớp số tiền/merchant và `TransactionNo` khác 0) mới chốt `PAID`. Chỉ `ResponseCode="00" & TransactionStatus="02"` mới mở lại retry (`attempt -> FAILED`, `order -> PENDING`). Mọi mã mơ hồ (`91`, `01`, `04`, `07`), sai chữ ký hoặc lỗi mạng đều giữ nguyên `REVIEW`.
+3. **Backlog đối soát toàn thời gian & ghi nhận ngoại lệ**:
+   - `GET /api/payments/admin/stats` luôn trả `review_backlog_count` toàn thời gian (không bị ẩn bởi bộ lọc ngày) để Admin không bỏ sót đơn `REVIEW` cũ hoặc đơn đã đóng có `SUCCESS_AFTER_ORDER_CLOSED`.
+   - Admin ghi nhận quá trình xử lý bằng `POST /api/payments/admin/orders/{id}/review-records/{record_id}/resolution` (`ACKNOWLEDGED` hoặc `RESOLVED_WITH_EVIDENCE` kèm `evidence_ref` khi đơn đã terminal). Thao tác này **không bao giờ** chuyển đơn thành `PAID`.
 
-1. Tra `payment_orders.status` theo order ID. `PAID` chỉ xuất hiện sau IPN được xác minh hoặc Mock thành công trong môi trường thử. Nếu frontend báo đã thanh toán và gói còn chờ, đối chiếu `outbox_events.published_at` và `processed_events.event_id` ở service tương ứng trước khi kết luận mất dữ liệu.
-2. Với đơn VNPay `PENDING`, lấy số tiền snapshot, `txn_ref`, thời điểm tạo attempt, trạng thái và mã callback gần nhất bằng truy vấn chỉ đọc trong README Payment. Checkout hết hạn trả `PAYMENT_REVIEW_REQUIRED`. Callback bị đảo, đáng ngờ, mâu thuẫn hoặc có mã giao dịch đã được ghi ở đơn khác được giữ chờ đối soát. [Truy vấn vận hành Payment](../services/payment/README.md#giao-dịch-vnpay-chờ-đối-soát)
-3. Khi nhóm có quyền truy cập merchant Sandbox, đối chiếu theo `txn_ref`, `amount_vnd` và thời điểm tạo attempt. QueryDR có schema và chữ ký riêng, dùng giờ GMT+7 từ lúc tạo attempt. Bản phát hành ghi nhận kết quả qua IPN đã xác minh. Ghi nhận trường hợp cần kiểm tra trong biên bản, giữ nguyên trạng thái cho đến khi có kết quả có thể xác minh. [Đặc tả QueryDR](https://sandbox.vnpayment.vn/apis/docs/truy-van-hoan-tien/querydr%26refund.html)
+## 4. Lưu trữ ảnh đại diện (Firebase Storage)
 
-## Bằng chứng hồi quy
+Chỉ chấp nhận JPEG, PNG, WebP tối đa 5 MiB (kiểm tra magic bytes và giới hạn giải mã pixel). Lưu trên private bucket với tên object UUID, metadata nằm trong DB riêng của Membership/Booking. Lỗi storage không làm gián đoạn luồng nghiệp vụ chính.
 
-Chạy `python -m pytest -q` trong `services/payment`. Kết quả cục bộ của lượt rà soát là 13 đạt và 2 bỏ qua do chưa cấp DSN PostgreSQL cho tiến trình kiểm thử. Các ca bổ sung kiểm tra credential trùng, JWT sai claim/hết hạn, cấu hình khóa lỗi, URL checkout, bảo mật header callback và giữ trạng thái đơn. Hai ca PostgreSQL chạy riêng theo README Payment, sử dụng schema tạm cho callback lặp và hai đơn tranh cùng mã giao dịch. [Cách chạy kiểm thử Payment](../services/payment/README.md#kiểm-thử)
+Ảnh tài khoản lưu theo vai trò hiện tại trong `gymflow/members/{id}/avatars/`, `gymflow/staff/{id}/avatars/` hoặc `gymflow/admins/{id}/avatars/`. Ảnh HLV dùng `gymflow/trainers/{id}/avatars/` trên bucket Booking. Server xác định vai trò từ tài khoản đã xác thực. Quyền đọc vẫn được kiểm tra qua API.
 
-Bản nghiệm thu 29/11–02/12 đã chạy hai ca PostgreSQL và thử phục hồi qua PostgreSQL/RabbitMQ thật trong Compose. Các ca VNPay sử dụng callback có chữ ký kiểm thử. Nghiệm thu merchant Sandbox và Firebase Cloud phụ thuộc cấu hình dịch vụ được cấp. [Biên bản nghiệm thu giai đoạn trước](06-trien-khai-29-11-den-02-12.md#nghiệm-thu-trên-stack-riêng)
+JPEG điện thoại có dữ liệu MPO được chuyển ảnh chính sang JPEG để dùng làm avatar, có áp dụng chiều xoay EXIF. Ảnh phụ được bỏ qua. Giới hạn 5 MiB và giới hạn kích thước vẫn áp dụng. [Tài liệu Pillow về MPO](https://pillow.readthedocs.io/en/stable/handbook/image-file-formats.html#mpo)
+
+Đọc ảnh từ Firebase theo từng đoạn tối đa 256 KiB, giới hạn tổng kích thước từ metadata và cố định generation để tránh ghép byte từ các phiên bản object khác nhau. Timeout của transport được trả về lỗi `503 STORAGE_UNAVAILABLE`.
+
+Ảnh cũ được đọc theo khóa trong database. Công cụ `python -m app.migrate_avatar_paths` trong container Membership xem trước các ảnh cần chuyển, thêm `--apply` để thực hiện. Công cụ khóa tài khoản, sao chép và đối chiếu byte, cập nhật khóa trong transaction rồi xóa object cũ. Sao lưu database và ảnh trước khi áp dụng.
+
+Xem [Báo cáo kiểm thử v1.0.1](hardening-test-report.md) và [Ghi chú phát hành v1.0.1](release-notes-v1.0.1.md).

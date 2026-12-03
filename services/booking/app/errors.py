@@ -5,11 +5,12 @@ from fastapi.responses import JSONResponse
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, code: str, message: str) -> None:
+    def __init__(self, status: int, code: str, message: str, *, data: dict[str, Any] | None = None) -> None:
         super().__init__(message)
         self.status = status
         self.code = code
         self.message = message
+        self.data = data
 
 
 def missing_resource() -> ApiError:
@@ -30,5 +31,7 @@ def error_response(
     }
     if details:
         body["details"] = details
+    if error.data:
+        body["data"] = error.data
     headers = {"WWW-Authenticate": "Bearer"} if error.status == 401 else None
     return JSONResponse({"error": body}, status_code=error.status, headers=headers)

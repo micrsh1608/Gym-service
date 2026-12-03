@@ -74,8 +74,9 @@ def test_formats_upload_and_authenticated_read(avatar_context, image_format, med
     assert client.get(avatar.AVATAR_URL, headers=headers).status_code == 404
     assert upload(client, headers, raw, media_type).json() == {"avatar_url": avatar.AVATAR_URL}
     key = stored_key(application)
-    folder, owner_id, name = key.split("/")
-    assert folder == "avatars" and UUID(owner_id) == demo_id(MEMBER)
+    namespace, kind, owner_id, folder, name = key.split("/")
+    assert (namespace, kind, folder) == ("gymflow", "members", "avatars")
+    assert UUID(owner_id) == demo_id(MEMBER)
     UUID(name.split(".")[0])
     assert list(storage.objects) == [key]
 
@@ -93,6 +94,81 @@ def test_formats_upload_and_authenticated_read(avatar_context, image_format, med
         assert client.get(member_path, headers=viewer).content == raw
         assert client.put(member_path, headers=viewer).status_code == 405
         assert client.get(member_path.removesuffix("/avatar"), headers=viewer).json()["avatar_url"] == member_path
+
+
+@pytest.mark.parametrize(("email", "folder"), [(MEMBER, "members"), (STAFF, "staff"), (ADMIN, "admins")])
+def test_avatar_namespace_uses_current_account_role(avatar_context, email, folder):
+    client, application, storage = avatar_context
+    headers = auth(client, email)
+    raw = picture()
+    assert upload(client, headers, raw).status_code == 200
+    with application.state.sessions() as database:
+        key = database.get(User, demo_id(email)).avatar_object_key
+    assert key.startswith(f"gymflow/{folder}/{demo_id(email)}/avatars/")
+    assert client.get(avatar.AVATAR_URL, headers=headers).content == raw
+    assert list(storage.objects) == [key]
+
+
+def test_phone_mpo_jpeg_upload_saves_primary_image(avatar_context):
+    client, _, storage = avatar_context
+    buffer = BytesIO()
+    # Extra pictures in phone JPEGs can make Pillow report MPO for an image/jpeg upload.
+    Image.new("RGB", (32, 24), "blue").save(
+        buffer, format="MPO", save_all=True, append_images=[Image.new("RGB", (16, 12), "red")],
+    )
+    raw = buffer.getvalue()
+    with Image.open(BytesIO(raw)) as source:
+        assert source.format == "MPO"
+    headers = auth(client, MEMBER)
+    assert upload(client, headers, raw, "image/jpeg").status_code == 200
+    response = client.get(avatar.AVATAR_URL, headers=headers)
+    assert response.status_code == 200 and response.headers["content-type"] == "image/jpeg"
+    with Image.open(BytesIO(response.content)) as result:
+        assert result.format == "JPEG" and result.size == (32, 24)
+    assert upload(client, headers, raw, "image/png").status_code == 415
+    assert len(storage.objects) == 1
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_move_legacy_admin_avatar_preserves_data_and_is_repeatable(avatar_context, apply):
+    from app.migrate_avatar_paths import migrate_account
+
+    client, application, storage = avatar_context
+    user_id = demo_id(ADMIN)
+    source = f"gymflow/members/{user_id}/avatars/previous.png"
+    raw = picture()
+    storage.put(source, raw, "image/png")
+    with application.state.sessions.begin() as database:
+        database.get(User, user_id).avatar_object_key = source
+    with application.state.sessions() as database:
+        assert migrate_account(database, storage, user_id, apply=apply)
+        with database.begin():
+            current = database.get(User, user_id).avatar_object_key
+        if apply:
+            assert current.startswith(f"gymflow/admins/{user_id}/avatars/")
+            assert set(storage.objects) == {current} and storage.get(current) == raw
+            assert not migrate_account(database, storage, user_id, apply=True)
+        else:
+            assert current == source and set(storage.objects) == {source}
+    assert client.get(avatar.AVATAR_URL, headers=auth(client, ADMIN)).content == raw
+
+
+def test_failed_avatar_move_keeps_original_pointer_and_object(avatar_context):
+    from app.migrate_avatar_paths import migrate_account
+
+    _, application, storage = avatar_context
+    user_id = demo_id(STAFF)
+    source = f"gymflow/members/{user_id}/avatars/previous.png"
+    storage.put(source, picture(), "image/png")
+    with application.state.sessions.begin() as database:
+        database.get(User, user_id).avatar_object_key = source
+    storage.fail_put_after_write = True
+    with application.state.sessions() as database:
+        with pytest.raises(StorageError):
+            migrate_account(database, storage, user_id, apply=True)
+        with database.begin():
+            assert database.get(User, user_id).avatar_object_key == source
+    assert set(storage.objects) == {source}
 
 
 def test_invalid_images_preserve_existing_avatar(avatar_context):
@@ -169,6 +245,41 @@ def test_read_retries_new_pointer_if_previous_object_removed(avatar_context):
     assert client.get(avatar.AVATAR_URL, headers=headers).content == replacement
 
 
+def test_legacy_avatar_is_readable_and_replaced_with_new_namespace(avatar_context):
+    client, application, storage = avatar_context
+    member_id = demo_id(MEMBER)
+    legacy_key = f"avatars/{member_id}/legacy.png"
+    original = picture()
+    storage.put(legacy_key, original, "image/png")
+    with application.state.sessions.begin() as database:
+        database.get(User, member_id).avatar_object_key = legacy_key
+    headers = auth(client, MEMBER)
+    assert client.get(avatar.AVATAR_URL, headers=headers).content == original
+    assert upload(client, headers, picture(color="red")).status_code == 200
+    current = stored_key(application)
+    assert current.startswith(f"gymflow/members/{member_id}/avatars/")
+    assert set(storage.objects) == {current}
+
+
+def test_revocation_during_upload_keeps_original_avatar(avatar_context, monkeypatch):
+    client, application, storage = avatar_context
+    headers = auth(client, MEMBER)
+    assert upload(client, headers, picture()).status_code == 200
+    original = stored_key(application)
+    put = storage.put
+
+    def put_then_revoke(*args):
+        put(*args)
+        with application.state.sessions.begin() as database:
+            member = database.get(User, demo_id(MEMBER))
+            member.token_version += 1
+
+    monkeypatch.setattr(storage, "put", put_then_revoke)
+    response = upload(client, headers, picture(color="red"))
+    assert response.status_code == 401 and error_code(response) == "INVALID_TOKEN"
+    assert stored_key(application) == original and set(storage.objects) == {original}
+
+
 def test_disabled_storage_keeps_core_service_healthy(offline_context):
     client, application = offline_context
     headers = auth(client, MEMBER)
@@ -190,10 +301,13 @@ def test_firebase_adapter_prevents_overwrites_and_handles_missing_objects(monkey
     import firebase_admin
     from firebase_admin import credentials, storage
     from google.api_core.exceptions import NotFound, PreconditionFailed
+    from urllib3.exceptions import ReadTimeoutError
 
-    from app.storage import StorageCollision
+    from app.storage import DOWNLOAD_CHUNK_BYTES, StorageCollision
 
     certificate, firebase_app, blob = Mock(), Mock(), Mock()
+    blob.size = 5
+    blob.generation = 1
     bucket = Mock()
     bucket.blob.return_value = blob
     monkeypatch.setenv("FIREBASE_STORAGE_BUCKET", "gymflow-test.firebasestorage.app")
@@ -208,11 +322,25 @@ def test_firebase_adapter_prevents_overwrites_and_handles_missing_objects(monkey
         adapter.put(key, b"image", "image/png")
         bucket.blob.assert_called_with(key)
         assert blob.upload_from_string.call_args.kwargs["if_generation_match"] == 0
+        blob.size = DOWNLOAD_CHUNK_BYTES + 3
+        blob.download_as_bytes.side_effect = [b"a" * DOWNLOAD_CHUNK_BYTES, b"end"]
+        assert adapter.get(key) == b"a" * DOWNLOAD_CHUNK_BYTES + b"end"
+        assert blob.download_as_bytes.call_args.kwargs["if_generation_match"] == 1
+        blob.size = MAX_AVATAR_BYTES + 1
+        with pytest.raises(StorageError):
+            adapter.get(key)
+        blob.size = 5
         blob.upload_from_string.side_effect = PreconditionFailed("Object already exists")
         with pytest.raises(StorageCollision):
             adapter.put(key, b"image", "image/png")
         blob.download_as_bytes.side_effect = NotFound("Object missing")
         assert adapter.get(key) is None
+        blob.download_as_bytes.side_effect = ReadTimeoutError(None, None, "Cloud read timed out")
+        with pytest.raises(StorageError):
+            adapter.get(key)
+        blob.upload_from_string.side_effect = ReadTimeoutError(None, None, "Cloud upload timed out")
+        with pytest.raises(StorageError):
+            adapter.put(key, b"image", "image/png")
         blob.delete.side_effect = NotFound("Object already deleted")
         adapter.delete(key)
     firebase_admin.delete_app.assert_called_once_with(firebase_app)

@@ -4,18 +4,19 @@ import argparse
 from datetime import datetime, timedelta
 import json
 import os
+import re
 import subprocess
 from uuid import UUID, uuid4
 
 from demo import (
-    ROOT, VIETNAM, Client, complete_mock, demo_config, get_purchase, prepare_purchase,
-    schedule_payload, test_member, wait_for_purchase, wait_until,
+    ROOT, VIETNAM, Client, complete_mock, demo_config, get_purchase, group_class_plan, prepare_purchase,
+    room_for, schedule_payload, test_member, trainer_for, wait_for_purchase, wait_until,
 )
 
 
 PROJECT = "gymflow-mvp-verify"
-GATEWAY_PORT = "18080"
-CALLBACK_PORT = "18081"
+GATEWAY_PORT = os.getenv("GATEWAY_PORT", "18080")
+CALLBACK_PORT = os.getenv("CALLBACK_PORT", "18081")
 BASE_URL = f"http://127.0.0.1:{GATEWAY_PORT}"
 QUEUE = "membership.payment-succeeded"
 
@@ -57,7 +58,7 @@ asyncio.run(main())
 def compose(*args: str, stdin: str | None = None) -> str:
     environment = os.environ | {
         "GATEWAY_PORT": GATEWAY_PORT, "CALLBACK_PORT": CALLBACK_PORT,
-        "APP_WEB_BASE_URL": BASE_URL, "APP_ENV": "test", "PAYMENT_PROVIDER": "MOCK",
+        "APP_WEB_BASE_URL": BASE_URL, "APP_ENV": "test", "PAYMENT_MOCK_ENABLED": "true",
     }
     return subprocess.run(
         ["docker", "compose", "-p", PROJECT, *args], cwd=ROOT, env=environment,
@@ -151,7 +152,10 @@ def verify_membership_outage(client: Client, member):
     token = member["access_token"]
     member_id = UUID(member["user"]["id"])
     staff = client.login("staff@gymflow.test")["access_token"]
-    payload = schedule_payload(f"Recovery {uuid4().hex[:8]}", "GymFlow QA", datetime.now(VIETNAM) + timedelta(hours=2), 2)
+    admin = client.login("admin@gymflow.test")["access_token"]
+    trainer_id = trainer_for(client, admin, "GymFlow QA")
+    room_id = room_for(client, admin, "QA Recovery Studio", 10)
+    payload = schedule_payload(f"Recovery {uuid4().hex[:8]}", trainer_id, room_id, datetime.now(VIETNAM) + timedelta(hours=2), 2)
     class_id = UUID(client.call("/api/classes", method="POST", token=staff, payload=payload, expected=201)[1]["id"])
     class_route = f"/api/classes/{class_id}"
     try:
@@ -178,8 +182,10 @@ def verify_membership_outage(client: Client, member):
 def main():
     global PROJECT
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--project", choices=("gymflow-mvp-verify", "gymflow-rc-verify"), default=PROJECT)
+    parser.add_argument("--project", default=PROJECT)
     PROJECT = parser.parse_args().project
+    if not re.fullmatch(r"gymflow-(?:mvp-verify|rc-verify|final-verify(?:-[0-9a-f]{8})?)", PROJECT):
+        parser.error("A named GymFlow verification project is required.")
     client = Client(BASE_URL, os.getenv("DEMO_PASSWORD") or demo_config()["DEMO_PASSWORD"])
     services = set(compose("ps", "--status", "running", "--services").splitlines())
     expected = {"membership", "membership-consumer", "payment", "payment-outbox-worker", "rabbitmq", "postgres", "gateway", "booking"}
@@ -187,7 +193,7 @@ def main():
         raise SystemExit(f"Start and seed isolated project {PROJECT} first")
     member = test_member(client)
     token = member["access_token"]
-    plan_id = client.call("/api/plans")[1]["items"][0]["id"]
+    plan_id = group_class_plan(client.call("/api/plans")[1]["items"])["id"]
     purchase, active, event_id = recover_consumer(client, token, plan_id)
     recover_broker(client, token, plan_id, active)
     verify_replay(client, token, purchase, active, event_id)

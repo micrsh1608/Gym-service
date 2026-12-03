@@ -1,12 +1,14 @@
-import { ArrowRight, CalendarDays, ClipboardCheck, Dumbbell, RefreshCw, Ticket, Users } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Banknote, Bell, CalendarDays, ClipboardCheck, Dumbbell, FileText, QrCode, RefreshCw, Ticket, Users, type LucideIcon } from 'lucide-react';
 import { useCallback, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { api, formatDate, formatTime, localDate, type Attendance, type GymClass, type Page, type Purchase, type User } from './api';
+import { api, formatDate, formatMoney, formatTime, localDate, type Attendance, type FinanceStats, type FulfillmentReviewItem, type GymClass, type MemberBookingQuota, type Page, type Purchase } from './api';
 import { Busy, Empty, Notice, useRequest } from './components';
 import { useSession } from './session';
 import './overview.css';
 
 interface Stats { scheduled_class_count: number; booked_count: number }
+interface MemberStats { total_members: number; active_members: number; scheduled_members: number; expiring_members: number; expiring_within_days: number }
+interface Metric { label: string; value: number; icon: LucideIcon; money?: boolean }
 
 const metricNumber = new Intl.NumberFormat('vi-VN');
 const calendarDate = new Intl.DateTimeFormat('vi-VN', {
@@ -54,17 +56,20 @@ function ClassSchedule({ token, admin = false }: { token: string; admin?: boolea
     {data && (data.length ? <ul className="overview-class-list">
       {data.map(item => {
         const [, month, day] = localDate(item.starts_at).split('-');
-        const available = Math.max(0, item.capacity - item.booked_count);
+        const available = item.seats_remaining ?? Math.max(0, item.capacity - item.booked_count - (item.held_count ?? 0));
         return <li className="overview-class-row" key={item.id}>
           <time dateTime={item.starts_at} className="overview-class-date">
             <strong>{Number(day)}</strong><span>Tháng {Number(month)}</span>
           </time>
           <div className="overview-class-name">
             <h3>{item.name}</h3>
-            <p>{formatTime(item.starts_at)}–{formatTime(item.ends_at)} <span aria-hidden="true">·</span> {item.instructor}</p>
+            <p>{formatTime(item.starts_at)}–{formatTime(item.ends_at)} <span aria-hidden="true">·</span> {item.instructor}{item.room_name ? ` · ${item.room_name}` : ''}</p>
           </div>
           <span className={`overview-capacity${available ? '' : ' is-full'}`}>
-            {admin ? `${item.booked_count}/${item.capacity} đã đặt` : available ? `Còn ${available} chỗ` : 'Hết chỗ'}
+            {admin ? `${item.booked_count}/${item.capacity} đã đặt`
+              : item.my_waitlist_state === 'OFFERED' ? 'Đang giữ chỗ'
+                : item.my_waitlist_state === 'WAITING' ? `Chờ #${item.my_waitlist_position ?? ''}`
+                  : available ? `Còn ${available} chỗ` : 'Hết chỗ · Chờ'}
           </span>
         </li>;
       })}
@@ -75,40 +80,112 @@ function ClassSchedule({ token, admin = false }: { token: string; admin?: boolea
 export function OverviewPage() {
   const { session } = useSession();
   const token = session!.access_token;
-  const load = useCallback(async () => {
+  const loadOps = useCallback(async () => {
     const now = new Date();
     const from = encodeURIComponent(now.toISOString());
-    const [members, stats, checkIns] = await Promise.all([
-      api<Page<User>>('/api/members?limit=1', {}, token),
+    const [stats, checkIns, opened, staleOpened, reviewClasses, reviewAddons] = await Promise.all([
       api<Stats>(`/api/classes/stats?from=${from}`, {}, token),
       api<Page<Attendance>>(`/api/attendance?date=${localDate(now)}&limit=1`, {}, token),
+      api<Page<Attendance>>('/api/attendance/open?limit=1', {}, token),
+      api<Page<Attendance>>('/api/attendance/open?stale_only=true&limit=1', {}, token),
+      api<Page<GymClass>>('/api/classes/review-queue?limit=1', {}, token).catch(() => ({ total: 0 })),
+      api<Page<FulfillmentReviewItem>>('/api/subscriptions/review-queue?status=REQUIRES_REVIEW&limit=1', {}, token).catch(() => ({ total: 0 })),
     ]);
-    return { members: members.total, checkIns: checkIns.total, ...stats };
+    return {
+      checkIns: checkIns.total,
+      opened: opened.total,
+      stale: staleOpened.total,
+      reviewClasses: reviewClasses.total,
+      reviewAddons: reviewAddons.total,
+      ...stats,
+    };
   }, [token]);
-  const { data, error, reload } = useRequest(load);
+  const loadMembers = useCallback(() => api<MemberStats>('/api/members/stats', {}, token), [token]);
+  const loadFinance = useCallback(() => api<FinanceStats>('/api/payments/admin/stats', {}, token), [token]);
+  const ops = useRequest(loadOps);
+  const members = useRequest(loadMembers);
+  const finance = useRequest(loadFinance);
 
-  const metrics = data ? [
-    { label: 'Tổng hội viên', value: data.members, icon: Users },
-    { label: 'Lớp sắp tới', value: data.scheduled_class_count, icon: CalendarDays },
-    { label: 'Chỗ đã đặt ở lớp sắp tới', value: data.booked_count, icon: Ticket },
-    { label: 'Check-in hôm nay', value: data.checkIns, icon: ClipboardCheck },
-  ] : [];
+  const opsCards = ops.data && [
+    { label: 'Lớp sắp tới', value: ops.data.scheduled_class_count, icon: CalendarDays },
+    { label: 'Chỗ đã đặt ở lớp sắp tới', value: ops.data.booked_count, icon: Ticket },
+    { label: 'Check-in hôm nay', value: ops.data.checkIns, icon: ClipboardCheck },
+    { label: 'Đang mở phiên (ước tính)', value: ops.data.opened, icon: Users },
+  ];
+  const memberCards = members.data && [
+    { label: 'Tổng hội viên', value: members.data.total_members, icon: Users },
+    { label: 'Đang có gói hiệu lực', value: members.data.active_members, icon: Dumbbell },
+    { label: 'Đã lên lịch gói mới', value: members.data.scheduled_members, icon: CalendarDays },
+    { label: `Hết hạn trong ${members.data.expiring_within_days} ngày`, value: members.data.expiring_members, icon: Ticket },
+  ];
+  const backlog = finance.data ? (finance.data.review_backlog_count ?? finance.data.review_count) : 0;
+  const financeCards = finance.data && [
+    { label: 'Tiền mặt hôm nay', value: finance.data.cash_paid_amount_vnd, icon: Banknote, money: true },
+    { label: 'SePay VietQR (Test)', value: finance.data.sepay_test_paid_amount_vnd ?? 0, icon: Banknote, money: true },
+    { label: 'VNPay lịch sử / Mock', value: finance.data.vnpay_sandbox_paid_amount_vnd + finance.data.mock_paid_amount_vnd, icon: Banknote, money: true },
+    { label: 'Backlog đối soát (toàn thời gian)', value: backlog, icon: AlertTriangle },
+  ];
 
   return <div className="overview">
     <OverviewHero title="Tổng quan phòng tập" action="Quản lý lịch lớp">Hội viên, lịch lớp và lượt check-in trong ngày.</OverviewHero>
-    {error && <LoadIssue error={error} reload={reload} />}
-    {!data && !error && <Busy />}
-    {data && <dl className="overview-metrics" aria-label="Chỉ số vận hành">
-      {metrics.map(({ label, value, icon: Icon }) => <div className="overview-card overview-metric" key={label}>
-        <dt><span className="overview-icon"><Icon size={21} aria-hidden="true" /></span><span>{label}</span></dt>
-        <dd>{metricNumber.format(value)}</dd>
-      </div>)}
-    </dl>}
+    {ops.data && ops.data.stale > 0 && <section className="panel operations-card">
+      <div className="schedule-results-heading">
+        <div>
+          <strong>Có {ops.data.stale} phiên tập mở quá hạn (quên check-out)</strong>
+          <p className="muted" style={{ margin: '0.25rem 0 0' }}>Nhân viên hoặc quản trị viên có thể kiểm tra và đóng bất thường kèm lý do.</p>
+        </div>
+        <Link className="button secondary small" to="/attendance">Kiểm tra ra vào <ArrowRight size={15} aria-hidden="true" /></Link>
+      </div>
+    </section>}
+    {ops.data && ops.data.reviewClasses > 0 && <section className="panel operations-card" style={{ borderLeft: '4px solid #b45309' }}>
+      <div className="schedule-results-heading">
+        <div>
+          <strong>Có {ops.data.reviewClasses} lớp học đang chờ rà soát điểm danh</strong>
+          <p className="muted" style={{ margin: '0.25rem 0 0' }}>Hệ thống tự động tạm dừng tính vi phạm vắng mặt do có sự cố hoặc chưa có ai điểm danh.</p>
+        </div>
+        <Link className="button secondary small" to="/classes">Mở Lịch lớp <ArrowRight size={15} aria-hidden="true" /></Link>
+      </div>
+    </section>}
+    {ops.data && ops.data.reviewAddons > 0 && <section className="panel operations-card" style={{ borderLeft: '4px solid #b45309' }}>
+      <div className="schedule-results-heading">
+        <div>
+          <strong>Có {ops.data.reviewAddons} giao dịch add-on cần xử lý ngoại lệ</strong>
+          <p className="muted" style={{ margin: '0.25rem 0 0' }}>Hội viên đã thanh toán nhưng gói gốc hết hạn trước khi kích hoạt add-on.</p>
+        </div>
+        <Link className="button secondary small" to="/finance">Mở Tài chính <ArrowRight size={15} aria-hidden="true" /></Link>
+      </div>
+    </section>}
+    {finance.data && backlog > 0 && <section className="panel operations-card">
+      <div className="schedule-results-heading">
+        <div>
+          <strong>Có {backlog} đơn thanh toán cần đối soát (toàn thời gian)</strong>
+          <p className="muted" style={{ margin: '0.25rem 0 0' }}>Mở trang Tài chính để đối soát SePay API v2 / VNPay QueryDR hoặc ghi nhận xử lý ngoại lệ.</p>
+        </div>
+        <Link className="button secondary small" to="/finance">Mở Tài chính <ArrowRight size={15} aria-hidden="true" /></Link>
+      </div>
+    </section>}
+    <MetricSection title="Vận hành phòng tập" metrics={opsCards} error={ops.error} reload={ops.reload} />
+    <MetricSection title="Hội viên và gói đang dùng" metrics={memberCards} error={members.error} reload={members.reload} />
+    <MetricSection title="Thanh toán hôm nay & đối soát" metrics={financeCards} error={finance.error} reload={finance.reload} />
     <ClassSchedule token={token} admin />
   </div>;
 }
 
-const purchasePriority: Record<Purchase['status'], number> = { ACTIVE: 0, SCHEDULED: 1, PENDING_PAYMENT: 2, EXPIRED: 3 };
+function MetricSection({ title, metrics, error, reload }: { title: string; metrics?: Metric[]; error: string; reload: () => void }) {
+  return <section className="overview-metric-section" aria-label={title}>
+    <h2>{title}</h2>
+    {error && <LoadIssue error={error} reload={reload} />}
+    {!metrics && !error && <Busy />}
+    {metrics && <dl className="overview-metrics">{metrics.map(({ label, value, icon: Icon, money }) => <div className="overview-card overview-metric" key={label}>
+      <dt><span className="overview-icon"><Icon size={21} aria-hidden="true" /></span><span>{label}</span></dt>
+      <dd className={money ? 'overview-money' : undefined}>{money ? formatMoney(value) : metricNumber.format(value)}</dd>
+    </div>)}</dl>}
+  </section>;
+}
+
+const purchasePriority: Record<Purchase['status'], number> = {
+  ACTIVE: 0, SCHEDULED: 1, REQUIRES_REVIEW: 2, PENDING_PAYMENT: 2, RESOLVED: 3, EXPIRED: 3, PAYMENT_FAILED: 4, CANCELLED: 4,
+};
 
 async function loadCurrentPurchase(token: string) {
   let offset = 0;
@@ -130,9 +207,11 @@ async function loadCurrentPurchase(token: string) {
 }
 
 function PurchaseSummary({ purchase }: { purchase: Purchase }) {
-  const statusLabel = {
+  const statusLabel: Record<Purchase['status'], string> = {
     ACTIVE: 'Còn hiệu lực', SCHEDULED: 'Đã lên lịch', PENDING_PAYMENT: 'Chưa kích hoạt', EXPIRED: 'Đã hết hạn',
-  }[purchase.status];
+    PAYMENT_FAILED: 'Thanh toán thất bại', CANCELLED: 'Đã hủy', REQUIRES_REVIEW: 'Cần xử lý ngoại lệ', RESOLVED: 'Đã xử lý ngoại lệ',
+  };
+  const label = statusLabel[purchase.status];
   const date = purchase.ends_at ? formatDate(purchase.ends_at) : null;
   const pending = purchase.status === 'PENDING_PAYMENT';
   const expired = purchase.status === 'EXPIRED';
@@ -141,7 +220,7 @@ function PurchaseSummary({ purchase }: { purchase: Purchase }) {
   const end = purchase.ends_at ? Date.parse(purchase.ends_at) : null;
 
   return <div className="overview-plan-content">
-    <span className={`overview-plan-status${purchase.status === 'ACTIVE' ? ' is-active' : ''}`}>{statusLabel}</span>
+    <span className={`overview-plan-status${purchase.status === 'ACTIVE' ? ' is-active' : ''}`}>{label}</span>
     <h3>{purchase.plan_name}</h3>
     {purchase.status === 'SCHEDULED' && purchase.starts_at && <p>Bắt đầu {formatDate(purchase.starts_at)}</p>}
     {(purchase.status === 'ACTIVE' || expired) && date && <p>{expired ? 'Hết hạn' : 'Hiệu lực đến'} {date}</p>}
@@ -179,15 +258,70 @@ export function MemberOverviewPage() {
   const { session } = useSession();
   const { user, access_token: token } = session!;
   const name = user.display_name.trim();
+  const loadQuick = useCallback(async () => {
+    const [quota, unread] = await Promise.all([
+      api<MemberBookingQuota>('/api/bookings/me/quota', {}, token).catch(() => null),
+      api<{ unread_count: number }>('/api/notifications/me/unread-count', {}, token).catch(() => ({ unread_count: 0 })),
+    ]);
+    return { quota, unreadCount: unread.unread_count };
+  }, [token]);
+  const quick = useRequest(loadQuick);
+  const quota = quick.data?.quota;
+
   return <div className="overview">
     <OverviewHero title={name ? `Chào ${name}` : 'Tổng quan hội viên'} action="Xem lịch lớp">Lên lịch buổi tập tiếp theo và theo dõi gói của bạn.</OverviewHero>
+    {quota?.is_restricted && quota.restricted_until && (
+      <section className="panel operations-card" style={{ borderLeft: '4px solid #c92a2a', background: '#fff5f5' }}>
+        <div className="schedule-results-heading">
+          <div>
+            <strong>Tạm khóa đặt lớp nhóm đến {formatDate(quota.restricted_until)} · {formatTime(quota.restricted_until)}</strong>
+            <p className="muted" style={{ margin: '0.25rem 0 0' }}>Bạn vẫn có thể check-in phòng tập bình thường. Xem chi tiết vi phạm trong Lịch sử đặt lớp.</p>
+          </div>
+          <Link className="button secondary small" to="/history/bookings">Xem chi tiết <ArrowRight size={15} aria-hidden="true" /></Link>
+        </div>
+      </section>
+    )}
     <div className="overview-member-layout">
       <ClassSchedule token={token} />
       <div className="overview-member-side">
         <MemberPlan token={token} />
+        <Link className="overview-card overview-history" to="/pass">
+          <span className="overview-icon"><QrCode size={21} aria-hidden="true" /></span>
+          <span><strong>Thẻ hội viên QR</strong><small>Mở nhanh mã QR check-in Kiosk</small></span>
+          <ArrowRight size={18} aria-hidden="true" />
+        </Link>
+        <Link className="overview-card overview-history" to="/notifications">
+          <span className="overview-icon"><Bell size={21} aria-hidden="true" /></span>
+          <span>
+            <strong>Trung tâm thông báo</strong>
+            <small>{quick.data?.unreadCount ? `${quick.data.unreadCount} thông báo chưa đọc` : 'Lời mời chờ, nhắc lịch & gia hạn'}</small>
+          </span>
+          <ArrowRight size={18} aria-hidden="true" />
+        </Link>
+        {quota && (
+          <Link className="overview-card overview-history" to="/classes">
+            <span className="overview-icon"><CalendarDays size={21} aria-hidden="true" /></span>
+            <span>
+              <strong>Hạn mức đặt lớp</strong>
+              <small>
+                {!quota.allows_group_classes
+                  ? 'Gói hiện tại chưa gồm lớp nhóm'
+                  : quota.max_future_bookings != null
+                    ? `${quota.used_future_bookings}/${quota.max_future_bookings} suất · Đặt trước ${quota.booking_advance_days ?? '—'} ngày`
+                    : `${quota.used_future_bookings} suất sắp tới · Hợp đồng không giới hạn`}
+              </small>
+            </span>
+            <ArrowRight size={18} aria-hidden="true" />
+          </Link>
+        )}
         <Link className="overview-card overview-history" to="/history/bookings">
           <span className="overview-icon"><ClipboardCheck size={21} aria-hidden="true" /></span>
-          <span><strong>Lịch sử tập</strong><small>Lớp đã đặt và lượt check-in</small></span>
+          <span><strong>Lịch sử tập</strong><small>Lớp đã đặt, điểm vi phạm và check-in</small></span>
+          <ArrowRight size={18} aria-hidden="true" />
+        </Link>
+        <Link className="overview-card overview-history" to="/policy">
+          <span className="overview-icon"><FileText size={21} aria-hidden="true" /></span>
+          <span><strong>Chính sách hội viên</strong><small>Hủy trước 4h, khóa 7 ngày & add-on</small></span>
           <ArrowRight size={18} aria-hidden="true" />
         </Link>
       </div>

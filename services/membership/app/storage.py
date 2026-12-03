@@ -6,6 +6,7 @@ from typing import Protocol
 from uuid import uuid4
 
 MAX_AVATAR_BYTES = 5 * 1024 * 1024
+DOWNLOAD_CHUNK_BYTES = 256 * 1024
 STORAGE_TIMEOUT = 5
 logger = logging.getLogger("uvicorn.error")
 
@@ -38,8 +39,9 @@ def configured_avatar_storage() -> Iterator[AvatarStorage | None]:
     from google.auth.exceptions import GoogleAuthError
     from google.resumable_media.common import DataCorruption, InvalidResponse
     from requests.exceptions import RequestException
+    from urllib3.exceptions import HTTPError as TransportError
 
-    errors = (GoogleAPIError, GoogleAuthError, RequestException, DataCorruption, InvalidResponse)
+    errors = (GoogleAPIError, GoogleAuthError, RequestException, TransportError, DataCorruption, InvalidResponse)
     try:
         firebase_app = firebase_admin.initialize_app(
             credentials.Certificate(credential_file),
@@ -76,9 +78,21 @@ def configured_avatar_storage() -> Iterator[AvatarStorage | None]:
 
             def get(self, key: str) -> bytes | None:
                 try:
-                    return bucket.blob(key).download_as_bytes(
-                        start=0, end=MAX_AVATAR_BYTES, timeout=STORAGE_TIMEOUT, retry=None, raw_download=True,
-                    )
+                    blob = bucket.blob(key)
+                    blob.reload(timeout=STORAGE_TIMEOUT, retry=None)
+                    if blob.size is None or blob.size > MAX_AVATAR_BYTES:
+                        raise StorageError
+                    chunks = []
+                    for start in range(0, blob.size, DOWNLOAD_CHUNK_BYTES):
+                        end = min(start + DOWNLOAD_CHUNK_BYTES, blob.size) - 1
+                        chunk = blob.download_as_bytes(
+                            start=start, end=end, if_generation_match=blob.generation,
+                            timeout=STORAGE_TIMEOUT, retry=None, raw_download=True,
+                        )
+                        if len(chunk) != end - start + 1:
+                            raise StorageError
+                        chunks.append(chunk)
+                    return b"".join(chunks)
                 except NotFound:
                     return None
                 except errors as error:

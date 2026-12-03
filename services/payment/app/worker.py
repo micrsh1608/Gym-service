@@ -14,7 +14,7 @@ from sqlalchemy.orm import sessionmaker
 from .config import Settings
 from .db import make_session_factory, utcnow
 from .models import OutboxEvent
-from .orders import PAYMENT_SUCCEEDED
+from .orders import PAYMENT_EVENTS
 
 EXCHANGE_NAME = "gymflow.events"
 QUEUE_NAME = "membership.payment-succeeded"
@@ -30,7 +30,8 @@ async def declare_topology(channel: AbstractChannel) -> AbstractExchange:
         durable=True,
         arguments={"x-dead-letter-exchange": "", "x-dead-letter-routing-key": DEAD_LETTER_QUEUE},
     )
-    await queue.bind(exchange, routing_key=PAYMENT_SUCCEEDED)
+    for routing_key in PAYMENT_EVENTS:
+        await queue.bind(exchange, routing_key=routing_key)
     return exchange
 
 

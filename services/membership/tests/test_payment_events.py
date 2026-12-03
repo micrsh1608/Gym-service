@@ -12,7 +12,9 @@ from sqlalchemy.orm import sessionmaker
 from app import consumer, payment_events
 from app.database import make_engine
 from app.models import Base, Plan, ProcessedEvent, Subscription, User, as_utc
-from app.payment_events import PaymentSucceeded, PaymentSucceededData, RejectedPaymentEvent, activate_subscription
+from app.payment_events import (
+    PaymentSucceeded, PaymentSucceededData, RejectedPaymentEvent, activate_subscription, payment_event_adapter,
+)
 
 
 @pytest.fixture
@@ -148,6 +150,67 @@ def test_snapshot_mismatch_leaves_purchase_and_event_unchanged(database, field):
         assert processed_count(session) == 0
 
 
+def test_known_method_mismatch_cannot_activate_purchase(database):
+    purchase = add_purchase(database, linked=True)
+    with database.sessions.begin() as session:
+        session.get(Subscription, purchase.id).payment_method = "CASH"
+    with pytest.raises(RejectedPaymentEvent, match="snapshot_mismatch"):
+        activate_subscription(database.sessions, make_event(database, purchase))
+    with database.sessions() as session:
+        assert session.get(Subscription, purchase.id).payment_status == "PENDING_PAYMENT"
+        assert processed_count(session) == 0
+
+
+def terminal_event(succeeded, name, timestamp):
+    return payment_event_adapter.validate_python({
+        **succeeded.model_dump(exclude={"data"}),
+        "event_id": uuid4(),
+        "event_type": name,
+        "data": {
+            **succeeded.data.model_dump(exclude={"paid_at"}),
+            timestamp: succeeded.data.paid_at,
+            "reason": "TERMINAL_FOR_TEST",
+        },
+    })
+
+
+@pytest.mark.parametrize(("name", "timestamp", "outcome", "status"), [
+    ("payment.failed", "failed_at", "failed", "PAYMENT_FAILED"),
+    ("payment.cancelled", "cancelled_at", "cancelled", "CANCELLED"),
+])
+def test_terminal_events_do_not_grant_access_and_contradictory_success_is_rejected(database, name, timestamp, outcome, status):
+    purchase = add_purchase(database)
+    succeeded = make_event(database, purchase)
+    terminal = terminal_event(succeeded, name, timestamp)
+    assert activate_subscription(database.sessions, terminal) == outcome
+    assert activate_subscription(database.sessions, terminal) == "duplicate"
+    with pytest.raises(RejectedPaymentEvent, match="terminal_status_conflict"):
+        activate_subscription(database.sessions, succeeded)
+    with database.sessions() as session:
+        row = session.get(Subscription, purchase.id)
+        assert row.payment_status == status and row.payment_order_id == succeeded.data.payment_order_id
+        assert row.starts_at is None and row.ends_at is None and row.failure_reason == "TERMINAL_FOR_TEST"
+        assert (row.cancelled_at is not None) == (status == "CANCELLED")
+        assert session.get(ProcessedEvent, terminal.event_id).event_type == name
+        assert processed_count(session) == 1
+
+
+def test_late_failure_is_acked_without_downgrade_even_for_locked_member(database):
+    purchase = add_purchase(database)
+    with database.sessions.begin() as session:
+        session.get(User, database.member.id).is_active = False
+    succeeded = make_event(database, purchase)
+    assert activate_subscription(database.sessions, succeeded) == "activated"
+    late_failure = terminal_event(succeeded, "payment.failed", "failed_at")
+    message = make_delivery(late_failure)
+    asyncio.run(consumer.consume_delivery(message, database.sessions, SimpleNamespace(publish=AsyncMock())))
+    message.ack.assert_awaited_once_with()
+    with database.sessions() as session:
+        row = session.get(Subscription, purchase.id)
+        assert row.payment_status == "PAID" and as_utc(row.ends_at) == database.now + timedelta(days=30)
+        assert session.get(ProcessedEvent, late_failure.event_id).event_type == "payment.failed"
+
+
 def make_delivery(event, *, body=None, headers=None):
     return SimpleNamespace(
         body=body if body is not None else event.model_dump_json().encode(),
@@ -221,3 +284,117 @@ def test_transient_failure_retries_only_after_broker_confirmation(database, monk
     asyncio.run(consumer.consume_delivery(exhausted, database.sessions, exchange))
     exhausted.reject.assert_awaited_once_with(requeue=False)
     exhausted.ack.assert_not_awaited()
+
+
+def test_addon_review_required_acks_without_retry_and_renewal_ignores_addon_window(database):
+    # Create a second user and an active target belonging to the OTHER user (wrong-member target).
+    with database.sessions.begin() as session:
+        other_member = User(email="other-member@example.org", display_name="Other", password_hash="fixture")
+        session.add(other_member)
+        session.flush()
+        other_target = Subscription(
+            member_id=other_member.id,
+            plan_id=database.plan.id,
+            idempotency_key=uuid4(),
+            plan_name_snapshot="Basic",
+            amount_vnd=300_000,
+            duration_days=30,
+            payment_status="PAID",
+            fulfillment_status="FULFILLED",
+            allows_gym_snapshot=True,
+            allows_classes_snapshot=False,
+            booking_advance_days_snapshot=0,
+            max_future_bookings_snapshot=0,
+            allows_waitlist_snapshot=False,
+            starts_at=database.now - timedelta(days=5),
+            ends_at=database.now + timedelta(days=25),
+            payment_order_id=uuid4(),
+        )
+        session.add(other_target)
+        session.flush()
+        bad_addon = Subscription(
+            member_id=database.member.id,
+            plan_id=database.plan.id,
+            idempotency_key=uuid4(),
+            plan_name_snapshot="Basic + Lớp nhóm",
+            amount_vnd=50_000,
+            duration_days=25,
+            payment_method="MOCK",
+            payment_status="PENDING_PAYMENT",
+            fulfillment_status="PENDING",
+            allows_gym_snapshot=True,
+            allows_classes_snapshot=True,
+            booking_advance_days_snapshot=7,
+            max_future_bookings_snapshot=3,
+            allows_waitlist_snapshot=True,
+            upgrade_target_subscription_id=other_target.id,
+            payment_order_id=uuid4(),
+        )
+        session.add(bad_addon)
+
+    event = make_event(database, bad_addon)
+    message = make_delivery(event)
+    exchange = SimpleNamespace(publish=AsyncMock())
+    asyncio.run(consumer.consume_delivery(message, database.sessions, exchange))
+    # Consumer MUST ACK after committing REQUIRES_REVIEW (no retry storm, no DLQ!).
+    message.ack.assert_awaited_once_with()
+    message.reject.assert_not_awaited()
+    exchange.publish.assert_not_awaited()
+
+    with database.sessions() as session:
+        row = session.get(Subscription, bad_addon.id)
+        assert row.payment_status == "PAID"
+        assert row.fulfillment_status == "REQUIRES_REVIEW"
+        assert row.fulfillment_reason == "ADDON_TARGET_INVALID"
+        assert row.starts_at is None and row.ends_at is None
+
+    # Verify renewal latest_end strictly ignores add-on rows even if an add-on existed.
+    base_end = database.now + timedelta(days=10)
+    with database.sessions.begin() as session:
+        base_sub = Subscription(
+            member_id=database.member.id,
+            plan_id=database.plan.id,
+            idempotency_key=uuid4(),
+            plan_name_snapshot="Basic",
+            amount_vnd=300_000,
+            duration_days=30,
+            payment_status="PAID",
+            fulfillment_status="FULFILLED",
+            allows_gym_snapshot=True,
+            allows_classes_snapshot=False,
+            booking_advance_days_snapshot=0,
+            max_future_bookings_snapshot=0,
+            allows_waitlist_snapshot=False,
+            starts_at=database.now - timedelta(days=20),
+            ends_at=base_end,
+            payment_order_id=uuid4(),
+        )
+        session.add(base_sub)
+        session.flush()
+        addon_sub = Subscription(
+            member_id=database.member.id,
+            plan_id=database.plan.id,
+            idempotency_key=uuid4(),
+            plan_name_snapshot="Basic + Lớp nhóm",
+            amount_vnd=50_000,
+            duration_days=10,
+            payment_status="PAID",
+            fulfillment_status="FULFILLED",
+            allows_gym_snapshot=True,
+            allows_classes_snapshot=True,
+            booking_advance_days_snapshot=7,
+            max_future_bookings_snapshot=3,
+            allows_waitlist_snapshot=True,
+            upgrade_target_subscription_id=base_sub.id,
+            starts_at=database.now,
+            ends_at=base_end + timedelta(days=90),  # Synthetic anomalous end to prove latest_end excludes add-ons!
+            payment_order_id=uuid4(),
+        )
+        session.add(addon_sub)
+
+    renewal = add_purchase(database, linked=True)
+    assert activate_subscription(database.sessions, make_event(database, renewal)) == "activated"
+    with database.sessions() as session:
+        renewed = session.get(Subscription, renewal.id)
+        assert as_utc(renewed.starts_at) == base_end
+        assert as_utc(renewed.ends_at) == base_end + timedelta(days=30)

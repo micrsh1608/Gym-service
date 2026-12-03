@@ -83,6 +83,13 @@
 
 .club-auth .password button:hover { background: #edf2e9; }
 .club-auth .auth-password-field small { font-size: .8rem; }
+.auth-label-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.small-link { font-size: .82rem; }
+.google-auth-box { display: grid; gap: 12px; margin-top: 18px; justify-items: center; }
+.auth-divider { display: flex; align-items: center; gap: 12px; width: 100%; color: var(--muted, #5b6b62); font-size: .82rem; }
+.auth-divider::before, .auth-divider::after { content: ''; flex: 1; height: 1px; background: #dbe4da; }
+.google-btn-slot { display: flex; justify-content: center; width: 100%; min-height: 44px; }
+.profile-badges { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .club-auth .auth-submit {
   min-height: 54px;
@@ -94,6 +101,11 @@
 }
 
 .club-auth .auth-submit:hover:enabled { background: #26382e; }
+.member-name small { display: block; margin-top: 3px; }
+.member-detail { max-width: 760px; margin-bottom: 16px; }
+.member-detail > .profile-avatar { margin-bottom: 16px; }
+.member-detail > .details { margin-bottom: 14px; }
+.member-detail dd { min-width: 0; overflow-wrap: anywhere; }
 
 .club-auth .auth-form-wrap .auth-switch {
   max-width: none;

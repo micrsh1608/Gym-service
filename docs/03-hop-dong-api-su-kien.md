@@ -1,209 +1,98 @@
-# GymFlow · Hợp đồng API và sự kiện v1
+# GymFlow 2.0 · Hợp đồng API, Webhook và Sự kiện (v2.0.1)
 
-Đặc tả dùng để ba nhóm công việc phát triển và kiểm thử song song. Các route, DTO và mã lỗi dưới đây là thiết kế v1. Các ví dụ sử dụng UUID và dữ liệu giả. Lịch phân công và ranh giới service nằm trong [Kế hoạch 14 ngày](01-ke-hoach-14-ngay.md) và [Thiết kế nền tảng](02-thiet-ke-nen-tang.md).
-
-## Quy ước chung
-
-- JSON dùng `snake_case`. ID dùng UUID. Mốc thời gian dùng RFC 3339 UTC. `local_date` là ngày địa phương theo `Asia/Ho_Chi_Minh` ở phía server. `amount_vnd` là số nguyên dương bằng đơn vị VND. Client không gửi số tiền khi mua gói hoặc mở checkout.
-- `Authorization: Bearer <access_token>` dành cho người dùng. Membership ký RS256 và kiểm tra tài khoản tại lúc đăng nhập. Mỗi service xác minh chữ ký, `iss=gymflow-membership`, `aud=gymflow-api`, `sub` là UUID, `exp` và `role` thuộc `MEMBER`, `STAFF`, `ADMIN`. Khóa riêng chỉ nằm ở Membership. Khi thay vai trò hoặc vô hiệu hóa tài khoản, access token đã cấp có thể còn hiệu lực đến `exp`. Dùng TTL 30 phút cho demo và kiểm thử giới hạn này.
-- API nội bộ kiểm tra `X-Service-Token` theo cặp service và quyền trên route. Membership được tạo đơn ở Payment. Booking được kiểm tra điều kiện ở Membership. Gateway bỏ header nội bộ trên yêu cầu từ ngoài và chỉ định tuyến `/api/auth`, `/api/plans`, `/api/subscriptions`, `/api/profile`, `/api/members`, `/api/payments`, `/api/classes`, `/api/bookings`, `/api/attendance` đến service sở hữu. `/internal/*` chỉ hoạt động trên mạng Compose. JWT người dùng không cấp quyền nội bộ.
-- Gateway tạo hoặc chuẩn hóa `X-Correlation-ID`. Các service truyền ID này qua REST và event. Response lỗi trả cùng giá trị trong `error.correlation_id`. Log chỉ ghi ID, route, trạng thái, thời gian và sự kiện nghiệp vụ cần thiết. Lược bỏ mật khẩu, token, chữ ký và query callback khỏi log.
-- Danh sách có `items`, `limit`, `offset`, `total` cho tập kết quả đã lọc. Mặc định `limit=20`, tối đa 100, `offset=0`. Dùng thứ tự xác định và UUID làm khóa phụ khi thời gian trùng nhau. Dữ liệu riêng tư tra theo ID trả `404` nếu tài nguyên thuộc người khác, kể cả khi ID hợp lệ.
-- Service cung cấp `GET /health` trả `200` khi tiến trình sống và `GET /ready` trả `200` khi database đã sẵn sàng, `503` nếu chưa sẵn sàng. Trạng thái RabbitMQ theo dõi riêng cho consumer và worker. Một lần gián đoạn broker vẫn cho phép Payment ghi Outbox.
-
-Lỗi ứng dụng có một cấu trúc ổn định. `details` là mảng tùy chọn theo field để frontend hiển thị validation.
+JSON dùng `snake_case`, UUID và mốc thời gian RFC 3339 có timezone. Tiền dùng số nguyên VND. API phân trang trả `{items, total, limit, offset}` (mặc định `limit=20`, tối đa `100`). Caddy thêm `Cache-Control: no-store` cho mọi `/api/*`, định tuyến `/api/notifications*` và `/api/policies*` về Membership, chặn webhook & `/internal/*` trên cổng `8080`, mở riêng `POST /api/payments/sepay/webhook` (và `GET` VNPay legacy) trên cổng `8081`, loại `X-Service-Token` từ bên ngoài và luôn gắn `X-Correlation-ID`.
 
 ```json
-{
-  "error": {
-    "code": "MEMBERSHIP_REQUIRED",
-    "message": "Hội viên cần gói có hiệu lực vào thời điểm yêu cầu.",
-    "correlation_id": "b0db4bdc-b885-43ab-b360-6b116dbe9ad4"
-  }
-}
+{"error":{"code":"BOOKING_RESTRICTED","message":"Tài khoản đang tạm khóa đặt lớp trong 7 ngày đến 07/12/2026 10:00 do đạt 3 lần vi phạm hiệu lực trong 30 ngày.","correlation_id":"b0db4bdc-b885-43ab-b360-6b116dbe9ad4"}}
 ```
 
-| HTTP | Mã ứng dụng | Khi trả về |
-| --- | --- | --- |
-| 400 | `IDEMPOTENCY_KEY_REQUIRED`, `INVALID_PAYMENT_RETURN` | Thiếu khóa bắt buộc hoặc Return không qua xác minh |
-| 401 | `AUTH_REQUIRED`, `INVALID_CREDENTIALS`, `INVALID_TOKEN`, `INVALID_SERVICE_TOKEN` | Thiếu hoặc sai xác thực |
-| 403 | `FORBIDDEN`, `MEMBERSHIP_REQUIRED` | Vai trò hoặc điều kiện tập không phù hợp |
-| 404 | `RESOURCE_NOT_FOUND` | Tài nguyên không tồn tại, không thuộc người gọi hoặc route Mock bị tắt |
-| 409 | `EMAIL_TAKEN`, `PLAN_UNAVAILABLE`, `CLASS_FULL`, `CLASS_UNAVAILABLE`, `ALREADY_BOOKED`, `ALREADY_CHECKED_IN`, `PAYMENT_NOT_CHECKOUTABLE`, `PAYMENT_REVIEW_REQUIRED`, `IDEMPOTENCY_CONFLICT`, `ORDER_ALREADY_EXISTS` | Trạng thái hoặc dữ liệu hiện tại xung đột |
-| 413 | `AVATAR_TOO_LARGE` | Ảnh vượt 5 MiB |
-| 415 | `INVALID_AVATAR_TYPE` | Định dạng ảnh không nằm trong JPEG, PNG, WebP hoặc không giải mã được |
-| 422 | `VALIDATION_ERROR` | Sai kiểu, thiếu field, dữ liệu ngoài miền hoặc có field ngoài schema ghi |
-| 503 | `PAYMENT_UNAVAILABLE`, `MEMBERSHIP_UNAVAILABLE`, `STORAGE_UNAVAILABLE` | Tạm thời không xác minh hoặc xử lý được qua dependency |
+## 1. Token & Cookie bảo mật
 
-Service giữ nguyên cấu trúc lỗi trên khi chuyển lỗi validation của FastAPI. IPN dùng định dạng phản hồi của VNPay.
+- **Access JWT (RS256)**: `iss=gymflow-membership`, `aud=gymflow-api`, `sub`, `exp` (15 phút), `role`, `token_version`, `sid`. Chỉ giữ trong RAM phía trình duyệt.
+- **Refresh Cookie**: HttpOnly cookie `gymflow_refresh`, `Path=/api/auth`, `SameSite=Lax`, xoay vòng từng lần gọi `POST /api/auth/refresh`; tái sử dụng token đã quay vòng thu hồi toàn bộ phiên (`REFRESH_TOKEN_REUSED`).
+- **Dynamic QR JWT (RS256)**: `iss=gymflow-membership`, `aud=gymflow-kiosk-qr`, `sub`, `sid`, `jti`, `iat`, `exp` (30 giây), `purpose` (`GYM_ACCESS` | `GROUP_CLASS`), `class_id?`. Không mang PII; bị từ chối ở mọi API yêu cầu `aud=gymflow-api`.
+- **Kiosk Device Cookie**: HttpOnly cookie `gymflow_kiosk_device`, `Path=/api/kiosk`, `SameSite=Lax`, bảo vệ `Origin`/`Sec-Fetch-Site` CSRF và thu hồi tức thời bởi Admin.
 
-## Membership
+## 2. Bảng mã HTTP tiêu chuẩn (v2.0.1)
 
-| Method và route | Ai được dùng | Request và response chính |
-| --- | --- | --- |
-| `POST /api/auth/register` | Công khai | `{email,password,display_name}` → `201 User`; luôn tạo `MEMBER` |
-| `POST /api/auth/login` | Công khai | `{email,password}` → `200 {access_token,token_type,expires_in,user}` |
-| `GET /api/profile/me` | Đã đăng nhập | `200 User` |
-| `PATCH /api/profile/me` | Chủ hồ sơ | `{display_name}` → `200 User` |
-| `GET /api/members` | `ADMIN`, `STAFF` | `q` tùy chọn theo tên/email, danh sách `User` có phân trang |
-| `GET /api/members/{member_id}` | `ADMIN`, `STAFF` | `200 User` của hội viên |
-| `PATCH /api/members/{member_id}` | `ADMIN` | `{display_name?,is_active?}` → `200 User`; chỉ áp dụng tài khoản `MEMBER` |
-| `PUT /api/profile/me/avatar` | Chủ hồ sơ | `multipart/form-data` trường `file` → `200 {avatar_url}` |
-| `GET /api/profile/me/avatar` | Chủ hồ sơ | `200` nội dung ảnh và MIME; `404` nếu chưa có |
-| `DELETE /api/profile/me/avatar` | Chủ hồ sơ | `204`, có thể gọi lại |
-| `GET /api/members/{member_id}/avatar` | `ADMIN`, `STAFF` | `200` ảnh của hội viên hoặc `404` |
-| `GET /api/plans` | Công khai | `200` danh sách `Plan` đang bán; `include_inactive=true` chỉ dành cho `ADMIN` |
-| `POST /api/plans` | `ADMIN` | `{name,amount_vnd,duration_days,is_active}` → `201 Plan` |
-| `PATCH /api/plans/{plan_id}` | `ADMIN` | Ít nhất một field có thể ghi → `200 Plan` |
-| `DELETE /api/plans/{plan_id}` | `ADMIN` | Ngừng bán → `204`; giữ gói và lịch sử đã bán |
-| `POST /api/subscriptions/purchases` | `MEMBER` | `{plan_id}`, header `Idempotency-Key` → `201 Purchase`; replay thành công trả `200` |
-| `GET /api/subscriptions/me` | `MEMBER` | `200` danh sách `Purchase` của chủ tài khoản |
-| `GET /api/subscriptions/me/{purchase_id}` | `MEMBER` | `200 Purchase` của chủ tài khoản. `404` nếu không thấy hoặc thuộc người khác. Dùng để theo dõi kích hoạt. |
-| `GET /internal/members/{member_id}/eligibility?at=…` | Booking | `200 Eligibility` kể cả khi hội viên không hợp lệ |
-
-`User` gồm `id`, `email`, `display_name`, `role`, `is_active`, `avatar_url` có thể null. `Plan` gồm `id`, `name`, `amount_vnd`, `duration_days`, `is_active`. Việc đổi giá hoặc thời lượng chỉ ảnh hưởng lượt mua mới. API kiểm tra giá nhân 100 vẫn nằm trong dải 12 chữ số của VNPay PAY. Email được chuẩn hóa trước khi lưu và tra cứu. Mật khẩu được hash và lược bỏ khỏi response. `avatar_url` là đường dẫn API được bảo vệ. Frontend tải ảnh có kèm Bearer token và thu hồi object URL tạm khi rời màn hình. Backend kiểm tra nội dung thật của ảnh, tạo object key theo UUID phía server và cập nhật con trỏ metadata sau khi tải lên thành công. [Kiểu dữ liệu VNPay PAY](https://sandbox.vnpayment.vn/apis/docs/thanh-toan-pay/pay.html).
-
-`POST /api/subscriptions/purchases` nhận `plan_id` và đọc `member_id` từ JWT. Gia hạn dùng cùng endpoint. Membership giữ snapshot tên, giá và thời lượng. Ví dụ response trước khi thanh toán thành công.
-
-```json
-{
-  "id": "2d63b327-5c7d-4c52-8904-d3768d8df552",
-  "plan_id": "45d40fee-ccef-4184-92bf-08546f700df1",
-  "plan_name": "Gói 30 ngày",
-  "amount_vnd": 300000,
-  "currency": "VND",
-  "duration_days": 30,
-  "status": "PENDING_PAYMENT",
-  "starts_at": null,
-  "ends_at": null,
-  "payment_order_id": "d4e1f1ba-a55f-45e1-bf55-5c1453447c84"
-}
-```
-
-`status` nhận `PENDING_PAYMENT`, `SCHEDULED`, `ACTIVE`, `EXPIRED`. Ba trạng thái sau được suy ra từ khoảng hiệu lực đã thanh toán `[starts_at, ends_at)`. Gói đang có hiệu lực được gia hạn từ `ends_at` của chuỗi gói đã cấp. Đơn thất bại có thể tiếp tục hiện là `PENDING_PAYMENT` trong Membership. UI đọc Payment để báo thất bại đối với đơn đó. Khi Payment đã `PAID` và sự kiện đang chờ xử lý, UI hiện “Đã thanh toán · đang kích hoạt”.
-
-`Eligibility` gồm `member_id`, `eligible`, `reason`, `checked_at`, `subscription_id` có thể null, `ends_at` có thể null. `reason` gồm `ELIGIBLE`, `MEMBER_NOT_FOUND`, `MEMBER_INACTIVE`, `NO_VALID_SUBSCRIPTION`. `at` bắt buộc là thời điểm Booking muốn kiểm tra. `checked_at` bằng thời điểm `at` đã chuẩn hóa. Booking gửi giờ bắt đầu lớp khi đặt chỗ và giờ server khi check-in. Lỗi timeout hoặc `5xx` trả `503 MEMBERSHIP_UNAVAILABLE` ở Booking và giao dịch không ghi dữ liệu.
-
-### Tạo đơn một lần và khôi phục lỗi mạng
-
-1. Client tạo một `Idempotency-Key` UUID trước khi gửi, dùng lại key đó cho cùng lượt mua khi timeout hoặc `503`. Nút xác nhận cho lượt mua mới tạo key mới.
-2. Membership áp ràng buộc duy nhất theo `member_id + idempotency_key`. Cùng key, cùng `plan_id` dùng lại subscription và snapshot đã lưu. Cùng key, khác `plan_id` trả `409 IDEMPOTENCY_CONFLICT`. Lưu subscription trước khi gọi Payment để phục hồi được khi crash.
-3. Membership gọi `POST /internal/payment-orders` với key là UUID subscription. Payment áp ràng buộc duy nhất trên `subscription_id` và lưu fingerprint DTO. Lặp cùng key và DTO trả lại đơn hiện có. Cùng key khác DTO trả `409 IDEMPOTENCY_CONFLICT`. Một yêu cầu với key khác cho cùng subscription trả `409 ORDER_ALREADY_EXISTS`.
-4. Nếu Membership chưa nhận phản hồi Payment, trả `503 PAYMENT_UNAVAILABLE`. Khi gọi lại, Membership hoàn tất liên kết đơn đang có. Nếu đơn chưa liên kết, `GET /api/subscriptions/me` hiện `payment_order_id=null`. Frontend giữ key của lượt mua đang chờ qua lần tải lại trang để người dùng thử lại. Nếu event đến trong lúc liên kết chưa được lưu, consumer có thể gắn `payment_order_id` từ event sau khi khóa subscription và đối chiếu snapshot.
-
-## Payment
-
-| Method và route | Ai được dùng | Request và response chính |
-| --- | --- | --- |
-| `POST /internal/payment-orders` | Membership | Header `Idempotency-Key`, DTO snapshot → `201 PaymentOrder`; replay trả `200` |
-| `GET /api/payments/me` | `MEMBER` | `200` danh sách đơn của chủ tài khoản |
-| `GET /api/payments/{id}` | Chủ đơn | `200 PaymentOrder` |
-| `POST /api/payments/{id}/checkout` | Chủ đơn | Body rỗng → `200 {payment_order_id,provider,checkout_url,expires_at}` |
-| `GET /api/payments/vnpay/return` | VNPay chuyển hướng trình duyệt | Callback query → `303` tới `{APP_WEB_BASE_URL}/payments/{id}/result` khi xác minh thành công, `400` nếu sai |
-| `GET /api/payments/vnpay/ipn` | VNPay server | Callback query → JSON `{RspCode,Message}` theo protocol |
-| `POST /api/payments/{id}/mock/confirm` | Chủ đơn Mock trong dev/test | `{outcome}` với `SUCCESS`, `FAILURE` hoặc `TIMEOUT` → `200 PaymentOrder` |
-
-Đăng ký route tĩnh như `/api/payments/me` và `/api/payments/vnpay/*` trước route UUID `/{id}`. `POST /internal/payment-orders` nhận chính xác snapshot sau.
-
-```json
-{
-  "subscription_id": "2d63b327-5c7d-4c52-8904-d3768d8df552",
-  "member_id": "8254cd4f-e8fe-4256-9357-4a6e835b0844",
-  "plan_id": "45d40fee-ccef-4184-92bf-08546f700df1",
-  "amount_vnd": 300000,
-  "currency": "VND"
-}
-```
-
-`PaymentOrder` gồm `id`, các field snapshot trên, `provider`, `status`, `created_at`, `paid_at` có thể null. Provider nhận `VNPAY` hoặc `MOCK`, được chọn ở Payment lúc tạo đơn và lưu cố định. Status nhận `PENDING`, `PAID`, `FAILED`. `FAILED` chỉ dùng khi có kết quả thất bại đã xác minh và kết thúc. Timeout, giao dịch chưa rõ kết quả hoặc bất nhất thông tin giữ `PENDING` để đối soát. UI đọc trạng thái từ endpoint của chủ đơn. Nếu chờ quá thời gian polling, hiển thị “Đang chờ xác nhận” và cho tải lại.
-
-Checkout khóa hàng đơn và tạo một attempt theo chính sách P0. Lần gọi lại khi attempt còn hạn trả cùng URL. Đơn `PAID` hoặc `FAILED` trả `409 PAYMENT_NOT_CHECKOUTABLE`. Attempt hết hạn với kết quả chưa rõ trả `409 PAYMENT_REVIEW_REQUIRED`. Giao dịch thử với kết quả thất bại dứt điểm có thể bắt đầu lại từ lượt mua mới. Thiết kế attempt riêng giúp mở rộng sau khi có quy tắc đối soát và retry đã kiểm chứng.
-
-### VNPay Sandbox 2.1.0
-
-- Adapter sinh `vnp_TxnRef` duy nhất cho attempt, có thể dùng UUID hex. Tham số gồm `vnp_Amount=amount_vnd*100`, `vnp_CurrCode=VND`, `vnp_Command=pay`, `vnp_Version=2.1.0`, `vnp_CreateDate`, `vnp_ExpireDate`, `vnp_TmnCode`, `vnp_ReturnUrl`, `vnp_OrderInfo`, `vnp_OrderType`, `vnp_Locale` và `vnp_IpAddr`. Hai mốc thời gian gửi VNPay ở GMT+7 theo `yyyyMMddHHmmss`. URL và merchant lấy từ cấu hình server. Thiếu cấu hình VNPay trả `503 PAYMENT_UNAVAILABLE`. Lấy IP khách từ kết nối hoặc header do proxy tin cậy thiết lập. Tạo chuỗi tham số theo thứ tự và cách URL-encode được tài liệu 2.1.0 quy định trước khi ký HMAC-SHA512. Mức 300.000 VND thành `30000000`. [Tài liệu PAY 2.1.0](https://sandbox.vnpayment.vn/apis/docs/thanh-toan-pay/pay.html), [Hướng dẫn checksum](https://sandbox.vnpayment.vn/apis/docs/chuyen-doi-thuat-toan/changeTypeHash.html).
-- Return và IPN đọc query đa giá trị để phát hiện field `vnp_*` lặp trước khi chuẩn hóa. Kiểm tra HMAC, merchant, tham chiếu, số tiền và các trường bắt buộc của callback. So sánh digest bằng hàm constant-time và bỏ `vnp_SecureHash` khỏi chuỗi xác minh. IPN xét cả `vnp_ResponseCode` và `vnp_TransactionStatus`. Chỉ kết quả `00` trên cả hai trường được ghi `PAID`. Return xác minh xong chỉ chuyển về giao diện để đọc trạng thái đã lưu, ngay cả khi callback browser có mã thành công. `APP_WEB_BASE_URL` là origin tuyệt đối tin cậy từ cấu hình server. Ghép UUID đơn đã tra trong DB vào đường dẫn cố định để trình duyệt về đúng frontend, kể cả khi Return đến qua tunnel chỉ dành cho callback. [Tài liệu PAY 2.1.0](https://sandbox.vnpayment.vn/apis/docs/thanh-toan-pay/pay.html).
-- IPN tra `txn_ref` để xác định đơn rồi khóa hàng order trước, attempt sau, đọc lại trạng thái dưới khóa. Dùng cùng thứ tự khóa ở checkout, IPN, mock và đối soát. Ràng buộc `txn_ref` duy nhất và unique theo provider cho mã giao dịch nhà cung cấp đủ điều kiện lưu. Ghi kết quả xác minh và bản ghi Outbox trong cùng transaction khi chuyển `PAID`. Callback hợp lệ lặp trả mã `02` sau khi thấy kết quả đã ghi. Khi kết quả chưa xác định, lưu thông tin đối soát và giữ `PENDING`. Nếu bổ sung QueryDR, dùng schema và chuỗi ký riêng, chỉ áp dụng kết quả đã xác minh qua cùng đường ghi trạng thái idempotent của IPN. [Tài liệu QueryDR](https://sandbox.vnpayment.vn/apis/docs/truy-van-hoan-tien/querydr%26refund.html).
-
-| IPN `RspCode` | Ý nghĩa phía GymFlow |
+| HTTP | Mã lỗi / Trường hợp tiêu biểu |
 | --- | --- |
-| `00` | Đã commit cập nhật hợp lệ của giao dịch, gồm cả kết quả thất bại đã xác minh |
-| `01` | Tham chiếu giao dịch không tồn tại |
-| `02` | Giao dịch đã xác nhận trước đó |
-| `04` | Số tiền không khớp snapshot |
-| `97` | Chữ ký hoặc danh tính merchant không hợp lệ |
-| `99` | Payload thiếu field bắt buộc, kết quả chưa thể xác nhận hoặc lỗi xử lý |
+| 400 | Thiếu `Idempotency-Key`, mật khẩu cũ sai, payload webhook không phải JSON object |
+| 401 | `INVALID_TOKEN`, `EMAIL_NOT_VERIFIED`, `INVALID_ACTION_TOKEN`, `INVALID_WEBHOOK_SIGNATURE`, `QR_EXPIRED`, `QR_INVALID`, `QR_SESSION_REVOKED`, `KIOSK_AUTH_REQUIRED`, `KIOSK_DEVICE_REVOKED`, `KIOSK_ACTIVATION_INVALID` |
+| 403 | `FORBIDDEN`, `CSRF_ORIGIN_MISMATCH`, `MEMBER_INACTIVE`, `MEMBERSHIP_REQUIRED`, `MEMBERSHIP_BENEFIT_REQUIRED`, `KIOSK_SCOPE_MISMATCH`, `BOOKING_RESTRICTED` *(khi đang khóa 7 ngày — hoặc 409 theo ngữ cảnh Booking)*, `WAITLIST_NOT_ALLOWED_BY_PLAN` |
+| 404 | `RESOURCE_NOT_FOUND`, `BOOKING_NOT_FOUND`, thông báo của hội viên khác (chống IDOR), `/internal/*` hoặc webhook trên cổng `8080` |
+| 409 | `EMAIL_TAKEN`, `GOOGLE_ACCOUNT_LINK_REQUIRED`, `PAYMENT_PROVIDER_UNAVAILABLE`, `IDEMPOTENCY_CONFLICT`, `CLASS_FULL`, `WAITLIST_PRIORITY`, `WAITLIST_OFFER_WINDOW_CLOSED`, `HOLD_EXPIRED`, `BOOKING_RESTRICTED`, `BOOKING_ADVANCE_LIMIT_EXCEEDED`, `BOOKING_ACTIVE_LIMIT_REACHED`, `ALREADY_CHECKED_IN` (cổng `ENTRY`), `NO_OPEN_SESSION` (cổng `EXIT`), `BOOKING_RELEASED_UNCLAIMED`, `CLASS_STANDBY_DISABLED`, `QR_WRONG_PURPOSE`, `QR_WRONG_CLASS`, `QR_ALREADY_USED`, `SCAN_DEBOUNCED`, `CLASS_CHECKIN_WINDOW_CLOSED`, `KIOSK_CLASS_NOT_ASSIGNED` |
+| 413 / 415 | `AVATAR_TOO_LARGE` (>5 MiB) / `INVALID_AVATAR_TYPE` (không phải JPEG/PNG/WebP thật) |
+| 422 | `VALIDATION_ERROR`, gói không gồm lớp nhưng đặt `booking_advance_days > 0`, chính sách sai phiên bản |
+| 429 | `LOGIN_RATE_LIMITED`, `ACTION_RATE_LIMITED`, `RECONCILE_RATE_LIMITED` (kèm `Retry-After`) |
+| 503 | `MEMBERSHIP_UNAVAILABLE`, `PAYMENT_UNAVAILABLE`, `STORAGE_UNAVAILABLE`, `GOOGLE_AUTH_UNAVAILABLE` |
 
-Ví dụ body IPN có HTTP `200` và `Content-Type: application/json`. IPN kiểm tra giá trị `RspCode` để quyết định retry theo đặc tả. [Quy tắc IPN và retry](https://sandbox.vnpayment.vn/apis/docs/chuyen-doi-thuat-toan/changeTypeHash.html).
+## 3. Membership Service (`0009_notifications_policies`)
 
-```json
-{"RspCode":"00","Message":"Confirm Success"}
-```
-
-### Mock dành cho dev/test
-
-Các tùy chọn Mock chỉ bật khi cả `APP_ENV` thuộc `development` hoặc `test` và `PAYMENT_PROVIDER=MOCK`. Route xác nhận kiểm tra Bearer token, quyền chủ đơn, provider cố định của đơn và attempt do checkout tạo. `SUCCESS` và `FAILURE` dùng cùng đường cập nhật nghiệp vụ như kết quả đã xác minh. `TIMEOUT` giữ `PENDING` để mô phỏng tình huống chưa có kết quả. Kết quả và lịch sử gắn nhãn “Thanh toán mô phỏng”. Trong cấu hình công khai cho HTTPS callback, gateway từ chối route Mock và chỉ cho phép hai đường callback VNPay được công khai.
-
-## Booking và Attendance
-
-| Method và route | Ai được dùng | Request và response chính |
+| Method · path | Quyền | Request và response chính |
 | --- | --- | --- |
-| `GET /api/classes` | Công khai | `from`, `to` UTC tùy chọn theo `starts_at`, phân trang; danh sách lớp `SCHEDULED` |
-| `GET /api/classes/{id}` | Công khai | `200 GymClass`; lớp `CANCELLED` chỉ hiện với `ADMIN` hoặc `STAFF` |
-| `POST /api/classes` | `ADMIN`, `STAFF` | `{name,instructor,starts_at,ends_at,capacity}` → `201 GymClass` |
-| `PATCH /api/classes/{id}` | `ADMIN`, `STAFF` | Ít nhất một field có thể ghi → `200 GymClass` |
-| `DELETE /api/classes/{id}` | `ADMIN`, `STAFF` | Hủy lớp và các booking còn hiệu lực → `204` |
-| `POST /api/classes/{id}/book` | `MEMBER` | Body rỗng → `201 Booking` |
-| `DELETE /api/classes/{id}/book` | `MEMBER` | Hủy chỗ của chủ tài khoản trước giờ bắt đầu → `204`; đã hủy thì `204`, chưa từng đặt thì `404` |
-| `GET /api/classes/{id}/bookings` | `ADMIN`, `STAFF` | `200` danh sách booking của lớp |
-| `GET /api/classes/stats` | `ADMIN` | P1, `from`, `to` UTC theo giờ bắt đầu lớp → `200 {scheduled_class_count,booked_count}` |
-| `GET /api/bookings/me` | `MEMBER` | `200` lịch sử booking của chủ tài khoản, kèm `gym_class` với tên, huấn luyện viên, giờ bắt đầu/kết thúc và trạng thái lớp |
-| `POST /api/attendance/check-in` | `ADMIN`, `STAFF` | `{member_id}` → `201 Attendance` |
-| `GET /api/attendance/me` | `MEMBER` | `200` lịch sử check-in của chủ tài khoản |
-| `GET /api/attendance` | `ADMIN`, `STAFF` | `date`, `member_id` tùy chọn, `200` danh sách phân trang |
+| POST `/api/auth/register` | Công khai | `{email,password,display_name,phone?,date_of_birth?,accepted_policy_version?}` → `202` chờ xác minh email & lưu `member_policy_consents` nếu truyền phiên bản hợp lệ |
+| POST `/api/auth/email/resend`, `/verify`, `/password/forgot`, `/reset` | Công khai | Token dùng 1 lần qua SMTP TLS (tự bỏ qua domain kiểm thử RFC 2606); đặt lại mật khẩu tăng `token_version` & thu hồi mọi phiên |
+| POST `/api/auth/google/challenge`, `/google`, `/google/link` | Công khai / Chủ phiên | Google GIS nonce 1 lần + JWKS RS256 + chặn auto-link email trùng |
+| POST `/api/auth/login`, `/refresh`, `/logout`, `/logout-all`, GET/DELETE `/sessions`, POST `/change-password` | Công khai / Chủ phiên | Access JWT RAM + Refresh cookie HttpOnly xoay vòng + phát hiện replay |
+| GET/PATCH `/api/profile/me`, PUT/GET/DELETE `/avatar`, GET `/pass`, POST `/pass/qr` | Chủ phiên / Member | Bổ sung `email_notifications_enabled` trên hồ sơ; Pass trả snapshot quyền đặt lớp; Dynamic QR 30s (`no-store`) |
+| GET/POST/PATCH/DELETE `/api/plans` | Đọc công khai, ghi Admin | Bổ sung `booking_advance_days`, `max_future_bookings`, `allows_waitlist` (ràng buộc `0/0/false` khi không gồm lớp) |
+| GET `/api/subscriptions/me/preview`, POST `/purchases`, `/class-upgrade`, `/resume`, GET `/me`, GET `/me/class-upgrade` | Member / Staff | Add-on `+50.000đ` nhận quota Standard (`7/3/true`), `remaining_days`, hết hạn theo `target.ends_at`; tách `fulfillment_status` (`PENDING`/`FULFILLED`/`REQUIRES_REVIEW`/`RESOLVED`) |
+| GET `/api/subscriptions/review-queue`, POST `/api/subscriptions/{id}/resolve-review` | Admin | Hàng đợi giao dịch add-on `REQUIRES_REVIEW` (`PAID` nhưng gói gốc đã hết hạn) và ghi nhận giải quyết thủ công `{note, evidence_ref?}` kèm audit |
+| GET `/api/notifications/me`, GET `/me/unread-count`, POST `/{id}/read`, POST `/me/read-all` | Chủ phiên | Trung tâm thông báo in-app phân trang (`unread_only`), đếm chưa đọc, đánh dấu đã đọc (chống IDOR `404`) |
+| GET `/api/policies/current` | Công khai | Trả văn bản chính sách phiên bản hiện hành (`2026.11.v1`), cờ `is_demo_notice=true`, `demo_disclaimer` và 6 mục quy định |
+| GET/POST `/api/policies/me/consent` | Member | Kiểm tra trạng thái đã đồng ý & ghi nhận xác nhận `{policy_version, source}` (`REGISTER`/`POLICY_PAGE`/`PURCHASE_PROMPT`) |
+| GET `/internal/accounts/{id}/status?sid=`, GET `/internal/members/{id}/eligibility` | Booking/Payment (`X-Service-Token`) | Trả thêm `booking_advance_days`, `max_future_bookings`, `allows_waitlist`, `subscription_ends_at` để Booking thực thi hạn mức |
 
-`GymClass` gồm `id`, `name`, `instructor`, `starts_at`, `ends_at`, `capacity`, `booked_count`, `status`. `status` nhận `SCHEDULED` hoặc `CANCELLED`. `Booking` gồm `id`, `class_id`, `member_id`, `status`, `booked_at`, `cancelled_at` có thể null. `status` nhận `BOOKED` hoặc `CANCELLED`. `Attendance` gồm `id`, `member_id`, `staff_id`, `checked_in_at`, `local_date`. Đăng ký route thống kê trước route UUID của lớp. Dashboard dùng số liệu lớp trong khoảng `[from, to)` và `total` từ endpoint hội viên hoặc điểm danh theo quyền.
+## 4. Payment Service (`0006_sepay`)
 
-- `capacity>0` và `ends_at>starts_at`. Lớp mới bắt đầu trong tương lai. Khi còn booking hiệu lực, từ chối đổi giờ bằng `409 CLASS_UNAVAILABLE`. Khi giảm sức chứa, kiểm tra giá trị mới không dưới số chỗ đang giữ. Hủy lớp trước giờ bắt đầu và hủy chỗ trong cùng transaction.
-- Booking chỉ ghi sau khi Membership xác minh điều kiện. Khóa hàng lớp trong PostgreSQL khi kiểm tra trạng thái lớp, đếm chỗ, thêm/hủy chỗ hoặc cập nhật sức chứa. Nếu thời gian lớp thay đổi sau khi hỏi Membership, trả `409 CLASS_UNAVAILABLE` để UI tải lại lịch và người dùng xác nhận giờ mới. Dùng unique index theo `class_id, member_id` cho trạng thái `BOOKED`. Hai request cho chỗ cuối tạo đúng một booking. Kiểm tra đã đặt trước khi kiểm tra lớp đầy để hai request cùng hội viên trả một `201` và một `409 ALREADY_BOOKED`. Luồng hủy chỗ tìm booking theo cả lớp và chủ tài khoản lấy từ JWT.
-- Check-in hỏi Membership theo thời điểm thực tế. Dùng `UNIQUE(member_id, local_date)` theo giờ Việt Nam để chặn hai lượt cùng ngày, kể cả khi request đồng thời. `staff_id` lấy từ `sub` của người thao tác. Đây là lượt vào phòng gym, áp dụng cả ngày không có lớp.
+| Method · path | Quyền | Request và response chính |
+| --- | --- | --- |
+| GET `/api/payments/methods` | Công khai | `{methods:["CASH","SEPAY"]}` (chặn tạo đơn VNPay mới) |
+| POST `/internal/payment-orders`, GET `/by-subscription/{id}` | Membership | Tạo đơn idempotent theo `Idempotency-Key` hoặc tra cứu đơn treo |
+| GET `/api/payments/me`, `/{id}`, POST `/{id}/checkout`, `/retry`, `/cancel`, GET `/{id}/sepay/qr` | Member sở hữu / Staff | SePay VietQR EMVCo + SVG cùng origin (`private, no-store`), đếm ngược hết hạn |
+| POST `/api/payments/sepay/webhook` | Provider-only (cổng `8081`) | Xác thực `X-SePay-Timestamp` (±300s) & `X-SePay-Signature` HMAC-SHA256 trên raw body; xử lý mọi bất thường; phát Outbox `payment.succeeded` |
+| GET `/api/payments/cash/pending`, POST `/{id}/cash/confirm`, GET `/{id}/receipt` | Staff/Admin / Chủ đơn | Thu tiền mặt idempotent sinh 1 biên nhận `GF-...` & phát Outbox |
+| GET `/api/payments/admin/orders`, `/{id}`, `/stats`, `/cash-by-staff`, `/audit-logs`, POST `/{id}/reconcile`, POST `/{id}/review-records/{record_id}/resolution` | Admin | Tách doanh thu `SePay Test` / `Tiền mặt` / `VNPay lịch sử`; đối soát SePay API v2 & VNPay QueryDR |
 
-## Event `payment.succeeded` v1
+## 5. Booking, Smart Kiosk & Lifecycle Service (`0010_kiosk_standby_outbox`)
 
-Payment phát event sau khi xác nhận thành công. Cấu hình RabbitMQ đề xuất `gymflow.events` exchange kiểu topic, routing key `payment.succeeded`, queue durable `membership.payment-succeeded` và dead-letter queue `membership.payment-succeeded.dlq`. Publisher và consumer khai báo topology tương thích. Queue phải đã bind trước lần publish đầu để event giữ được khi consumer chưa chạy.
+| Method · path | Quyền | Request và response chính |
+| --- | --- | --- |
+| GET/POST/PATCH `/api/rooms`, `/api/trainers`, PUT/GET/DELETE `/api/trainers/{id}/avatar` | Bearer / Admin | Phòng tập, HLV & ảnh HLV trên Firebase Storage (`private, no-store`) |
+| GET/POST/PATCH `/api/classes`, GET `/api/classes/review-queue`, POST `/{id}/incident`, `/{id}/cancel`, `/{id}/complete` | Công khai / Staff / Admin | `ClassView` bổ sung `finalization_status`, `finalized_by_role`, `has_attendance_incident`, `incident_note`, `review_reason`, `schedule_version`; `POST /{id}/incident` gắn cờ sự cố ngăn auto-penalty; `POST /{id}/complete` hỗ trợ `{waive_no_show_strikes, reason?}` |
+| POST/DELETE `/api/classes/{id}/book` | Member | Kiểm tra hạn mức đặt trước (`booking_advance_days`), trần suất tương lai (`max_future_bookings`), không bị khóa 7 ngày; hủy **`< 4 giờ`** cộng strike 30 ngày & đánh giá khóa 7 ngày; phát Outbox `booking.confirmed` / `booking.cancelled` |
+| POST/GET/DELETE `/api/classes/{id}/waitlist/me`, POST `/{id}/holds/{hold_id}/accept` | Member | Kiểm tra `allows_waitlist`; hold TTL **`10 phút`**, cutoff **`T-15 phút`** (tối thiểu `2 phút` phản hồi); hold của chính mình không bị tính trùng vào cap suất tương lai |
+| POST `/api/classes/{id}/standby/check-in`, `/{id}/standby/release`, POST `/api/bookings/{id}/reclaim` | Staff / Admin | Chỉ mở khi `CLASS_STANDBY_RELEASE_ENABLED=true` (mặc định `false` → `409 CLASS_STANDBY_DISABLED`); sử dụng trạng thái `RELEASED_UNCLAIMED`, bảo toàn sức chứa & không phạt oan |
+| GET `/api/bookings/me`, GET `/api/bookings/me/quota`, GET `/api/bookings/me/strikes`, GET `/api/members/{id}/strikes`, POST `/api/bookings/strikes/{strike_id}/reverse` | Member / Staff / Admin | Trả hạn mức đặt lớp hiện hành, tách riêng điểm vi phạm 30 ngày vs lịch sử khóa 7 ngày (`booking_restrictions`); Admin gỡ điểm kèm lý do tự thu hồi lệnh khóa liên quan |
+| PATCH `/api/classes/{id}/bookings/{bid}/attendance`, POST `.../correction` | Staff / Admin | Điểm danh thủ công & hiệu chỉnh `ATTENDED ↔ NO_SHOW` (Admin không tạo khóa hồi tố oan) |
+| POST `/api/attendance/check-in`, `/{id}/check-out`, `/{id}/close`, GET `/open`, `/me` | Staff / Member | Check-in/check-out thủ công nhận tùy chọn `{reason}` lưu kiểm toán (`STAFF_MANUAL_CHECK_IN` / `STAFF_MANUAL_CHECK_OUT`) |
+| GET/POST `/api/kiosk/devices`, PATCH `/{id}`, POST `/{id}/activation`, `/{id}/revoke`, POST `/activate`, GET `/me`, POST `/gym/scan`, `/class/scan` | Admin / Kiosk Cookie | Thiết bị `GYM` hỗ trợ `access_mode` (`ENTRY` / `EXIT` / `BIDIRECTIONAL`); `ENTRY` chặn `409 ALREADY_CHECKED_IN`, `EXIT` chặn `409 NO_OPEN_SESSION` và bỏ qua kiểm tra hết hạn gói; `class/scan` chặn `409 BOOKING_RELEASED_UNCLAIMED` |
+
+## 6. RabbitMQ Events Contract (Exchange `gymflow.events`)
+
+Exchange topic bền vững `gymflow.events` phục vụ hai luồng sự kiện tách hàng đợi, cùng cấu trúc retry (`2s`, `8s`, `30s`, `60s`) và DLQ:
+
+| Hàng đợi durable | Routing Keys | Nguồn phát | Mục đích & Chống trùng lặp |
+| --- | --- | --- | --- |
+| `membership.payment-succeeded` | `payment.succeeded`, `payment.failed`, `payment.cancelled` | Payment Outbox Worker | Kích hoạt/gia hạn gói tập hoặc add-on (kèm phân nhánh `REQUIRES_REVIEW` nếu gói gốc đã hết hạn) + tạo thông báo cho hội viên. Chống trùng theo `processed_events.event_id`. |
+| `membership.booking-notifications` | `booking.*` (`booking.confirmed`, `booking.cancelled`, `booking.waitlist.offered`, `booking.waitlist.expired`, `booking.strike.recorded`, `booking.restriction.created`, `booking.restriction.revoked`, `booking.class.cancelled`, `booking.class.rescheduled`, `booking.class.reminder`, `booking.class.needs_review`) | Booking Outbox Worker | Ghi `notifications` in-app + lập lịch `notification_deliveries` (SMTP bất đồng bộ không chặn). Chống trùng tuyệt đối theo `notifications.dedup_key` (ví dụ `reminder:{booking_id}:v{schedule_version}:24h`). |
+
+**Envelope chuẩn v1** (không mang mật khẩu, JWT, số tài khoản ngân hàng hay raw webhook payload):
 
 ```json
 {
-  "event_id": "50290434-668c-4f74-8a32-b3a121afe689",
-  "event_type": "payment.succeeded",
+  "event_id": "UUID",
+  "event_type": "booking.waitlist.offered",
   "schema_version": 1,
-  "occurred_at": "2026-11-29T03:05:01Z",
-  "correlation_id": "b0db4bdc-b885-43ab-b360-6b116dbe9ad4",
+  "occurred_at": "2026-11-30T10:00:00Z",
+  "correlation_id": "string",
+  "dedup_key": "waitlist:offered:<hold_id>",
   "data": {
-    "payment_order_id": "d4e1f1ba-a55f-45e1-bf55-5c1453447c84",
-    "subscription_id": "2d63b327-5c7d-4c52-8904-d3768d8df552",
-    "member_id": "8254cd4f-e8fe-4256-9357-4a6e835b0844",
-    "plan_id": "45d40fee-ccef-4184-92bf-08546f700df1",
-    "amount_vnd": 300000,
-    "currency": "VND",
-    "provider": "MOCK",
-    "paid_at": "2026-11-29T03:05:00Z"
+    "member_id": "UUID",
+    "class_id": "UUID",
+    "class_name": "HIIT toàn thân",
+    "hold_expires_at": "2026-11-30T10:10:00Z"
   }
 }
 ```
-
-| Bước | Hợp đồng xử lý |
-| --- | --- |
-| Ghi | Payment khóa đơn, cập nhật `PAID` và lưu payload Outbox trong một transaction. Unique theo `event_id` và `payment_order_id + event_type`. `event_id` sinh một lần và giữ nguyên khi retry. |
-| Phát | Worker lấy bản ghi đến hạn bằng cơ chế khóa an toàn cho nhiều worker. Dùng message persistent, `message_id=event_id`, publish mandatory, chờ broker confirm và kiểm tra unroutable trước khi ghi `published_at`. Lỗi giữ nguyên record để retry theo backoff có mức trần. |
-| Nhận | Membership xác minh phiên bản, kiểu dữ liệu và đối chiếu order, subscription, member, plan, số tiền, đơn vị tiền với bản ghi của mình. Trong một transaction, khóa tài khoản theo `member_id`, cập nhật khoảng hiệu lực và ghi `processed_events.event_id` duy nhất. Event trùng hoặc subscription đã được cấp từ cùng đơn được ACK idempotent. |
-| Khôi phục | ACK sau commit. Lỗi tạm thời như database offline được thử lại với backoff. Lỗi schema, phiên bản chưa hỗ trợ hoặc sai snapshot đưa vào DLQ để điều tra. Nếu dùng queue retry riêng, chỉ ACK bản tin gốc sau khi publish bản retry nhận broker confirm. Giữ `event_id` khi replay. |
-
-Giao nhận theo mô hình at-least-once. Publisher có thể gửi lặp nếu process dừng giữa hai bước broker confirm và ghi `published_at`. Consumer có thể nhận lại cùng event nếu mất kết nối sau commit. Transaction và khóa duy nhất bảo đảm mỗi đơn hợp lệ cấp quyền tập một lần.
-
-## Điều kiện khóa hợp đồng
-
-- Membership và Payment chạy chung bộ fixture với cùng UUID, snapshot, header idempotency và event. Xác nhận mua lặp không sinh đơn mới. Payment thành công trước khi Membership online phải được tiêu thụ sau khi service lên lại.
-- Booking đọc `Eligibility` và dùng `503` khi Membership lỗi. Dùng PostgreSQL cho test đặt chỗ đồng thời và check-in trùng. Kiểm tra phân quyền cả API public, route private và callback.
-- Frontend dùng `status`, `code` và provider để hiển thị. Kiểm tra các trạng thái lỗi, đang chờ xác nhận, đã thanh toán đang kích hoạt, gia hạn đã lên lịch và lớp đã hết chỗ.
-- Trước khi merge thay đổi hợp đồng, cập nhật schema FastAPI `/openapi.json`, fixture JSON, type TypeScript và kiểm thử của bên gọi trong cùng đợt. Ghi rõ thay đổi event không tương thích bằng phiên bản mới.

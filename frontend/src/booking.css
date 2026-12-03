@@ -349,6 +349,9 @@
 
 .activity-list > li { grid-template-columns: 70px minmax(0, 1fr) 140px auto; }
 .attendance-list > li, .attendance-members > li { grid-template-columns: 43px minmax(0, 1fr) auto; }
+.attendance-open-list > li { display: flex; flex-direction: column; align-items: stretch; gap: 12px; }
+.attendance-open-row { display: grid; grid-template-columns: 43px minmax(0, 1fr) auto; align-items: center; gap: 15px; width: 100%; }
+.attendance-open-row .actions { justify-content: flex-end; flex-wrap: wrap; }
 .activity-list > li + li, .attendance-members > li + li { border-top: 1px solid var(--club-line); }
 .activity-thumbnail { width: 70px; height: 57px; object-fit: cover; border-radius: 8px; }
 
@@ -404,6 +407,10 @@
 .attendance-search-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .attendance-search-results { margin-bottom: 23px; }
 .attendance-log h2 { margin: 24px 0 12px; }
+.schedule-status-filter, .visit-history-heading label { display: flex; align-items: center; gap: 9px; width: fit-content; margin-bottom: 14px; font-size: .85rem; font-weight: 650; white-space: nowrap; }
+.schedule-status-filter select, .visit-history-heading input { width: auto; }
+.visit-history-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 14px; }
+.roster-actions { display: flex !important; flex-wrap: wrap; align-items: center; justify-content: flex-end; }
 
 @media (max-width: 1050px) {
   .schedule-dates { grid-template-columns: minmax(0, 1fr); }
@@ -420,6 +427,9 @@
   .activity-list:not(.attendance-list) .status { grid-column: 3; grid-row: 1; }
   .activity-list:not(.attendance-list) .activity-time { grid-column: 2 / -1; }
   .attendance-list > li, .attendance-members > li { grid-template-columns: 38px minmax(0, 1fr) auto; }
+  .attendance-open-list > li { display: flex; }
+  .attendance-open-row { grid-template-columns: 38px minmax(0, 1fr); gap: 9px; }
+  .attendance-open-row .actions { grid-column: 1 / -1; justify-content: flex-start; }
   .attendance-user-icon { width: 38px; height: 38px; }
 }
 
@@ -431,4 +441,60 @@
   .attendance-search-form { grid-template-columns: minmax(0, 1fr); }
   .attendance-search-form .button { justify-self: start; }
   .attendance-members .button svg { display: none; }
+}
+
+.strike-banner {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border-left: 4px solid #d97706;
+  background: #fffbeb;
+}
+
+.strike-banner.strike-restricted {
+  border-left-color: #b91c1c;
+  background: #fef2f2;
+}
+
+.strike-banner-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #78350f;
+}
+
+.strike-banner.strike-restricted .strike-banner-head {
+  color: #991b1b;
+}
+
+.strike-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.strike-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #e5e7eb;
+  font-size: .84rem;
+}
+
+.waitlist-hold-box {
+  padding: 10px 12px;
+  border: 1px solid #8aaf49;
+  border-radius: 10px;
+  background: #f4fae6;
+  display: grid;
+  gap: 8px;
+  font-size: .82rem;
+}
+
+.waitlist-hold-box p {
+  margin: 0;
 }

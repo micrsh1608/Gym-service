@@ -1,0 +1,48 @@
+# GymFlow v1.0.1 · Tiến độ Business Hardening & Final QA
+
+Ngày hoàn thiện: **27/11/2026** | Baseline git commit: `4ce196d` (v1.0.0) | Mục tiêu: **GymFlow v1.0.1 — Business Hardening & Final QA** | Deadline nộp: 07/12/2026.
+
+> Tài liệu lịch sử phát hành v1.0.0 được giữ nguyên tại [final-release-progress.md](final-release-progress.md). Bảng dưới đây phản ánh trạng thái nghiệm thu cuối cùng của toàn bộ các giai đoạn H0 → H5.
+
+## 1. Bảng theo dõi tổng hợp (H0 → H5)
+
+| ID | Priority | Owner | Trạng thái | File thay đổi chính | Test / Bằng chứng | Ghi chú cuối cùng |
+| --- | --- | --- | --- | --- | --- | --- |
+| H0 | P0 | All | **PASS** | `docs/hardening-progress.md` | Audit đầy đủ 3 service, frontend, Compose, Caddy, migrations & tài liệu VNPay Sandbox QueryDR | Xác minh heads cũ (`0003`, `0004`, `0005`), phát hiện `NEW-01..08` |
+| FIX-01 | P0 | TV2 | **PASS** | `services/payment/app/gateways.py`, `reconciliation.py`, `models.py`, `orders.py`, `callbacks.py`, `schemas.py`, `config.py`, `alembic/versions/0005_querydr_review_audit.py` | `test_reconciliation.py` (26/26 Payment pytest) + `test_concurrent_querydr_and_ipn_confirm_once` (4/4 PostgreSQL) | Chuẩn QueryDR 2.1.0 nối `|` request 9 trường & response 15 trường; đồng bộ khóa `FOR UPDATE` với IPN |
+| FIX-02 | P0 | TV2 | **PASS** | `services/payment/app/admin.py`, `frontend/src/finance.tsx`, `commerce.tsx`, `components.tsx`, `api.ts` | `test_reconciliation.py` (rate limit 429, RBAC Admin-only, resolution `ACKNOWLEDGED`/`RESOLVED_WITH_EVIDENCE`, không ép `PAID`) + Browser QA | Có nút Đối soát QueryDR theo `can_reconcile` và mẫu ghi nhận xử lý ngoại lệ |
+| FIX-03 | P0 | TV1+TV2 | **PASS** | `services/membership/app/subscriptions.py`, `services/payment/app/api.py`, `frontend/src/commerce.tsx`, `cashier.tsx`, `people.tsx` | `services/membership/tests/test_hardening.py` (timeout/resume/lookup-before-create/RBAC/legacy) | Phục hồi đơn treo không tạo đơn trùng; không ghi đè trạng thái đã chốt bởi event |
+| FIX-04 | P0 | TV1 | **PASS** | `services/membership/app/plans.py`, `schemas.py`, `models.py`, `subscriptions.py`, `alembic/versions/0004_plans_security_audit.py`, `frontend/src/commerce.tsx` | `test_hardening.py` + DB constraint `ck_plans_active_benefits` + live gateway 422 + Browser QA | Gói active bắt buộc `allows_gym=true`; bản nháp `none` chỉ lưu khi `is_active=false` |
+| FIX-05 | P1 | TV1+UI | **PASS** | `services/membership/app/subscriptions.py`, `schemas.py`, `frontend/src/commerce.tsx`, `cashier.tsx` | `test_hardening.py` + live gateway `/subscriptions/me/preview` & `/members/{id}/subscriptions/preview` + Browser QA | Xem trước dự kiến bắt đầu/kết thúc, cảnh báo gia hạn nối tiếp & nâng quyền không tức thời |
+| FIX-06 | P1 | TV3 | **PASS** | `services/booking/app/attendance.py`, `models.py`, `schemas.py`, `migrations/versions/0006_sessions_rooms_audit.py`, `frontend/src/booking.tsx`, `booking.css`, `overview.tsx` | `test_hardening.py` (`test_fix06_*` race check-out vs admin close, stale detection, fail-closed) + live gateway + Browser QA | Hỗ trợ `ADMIN_KNOWN_TIME` & `ADMIN_UNKNOWN_TIME` (không bịa giờ ra); UI đã sửa lỗi cột hẹp |
+| FIX-07 | P1 | TV2 | **PASS** | `services/payment/app/admin.py`, `schemas.py`, `frontend/src/finance.tsx`, `overview.tsx` | `test_reconciliation.py` (backlog toàn thời gian không bị cắt bởi ngày hôm nay) + live gateway + Browser QA | Tách rõ CASH / VNPay Sandbox / Mock + nút "Xem toàn bộ backlog" toàn thời gian |
+| FIX-08 | P1 | TV1 | **PASS** | `services/membership/app/accounts.py`, `staff.py`, `config.py`, `models.py`, `alembic/versions/0004_plans_security_audit.py`, `frontend/src/people.tsx` | `test_hardening.py` (rate limit bền vững 429 + Retry-After, Admin reset password thu hồi JWT) + live gateway + Browser QA | Lưu rate limit trong PostgreSQL (`login_rate_limits`); Admin reset buộc đổi mật khẩu |
+| FIX-09 | P1 | All | **PASS** | `audit.py` + bảng `*_audit_logs` ở cả 3 service, `infra/caddy/Caddyfile`, `frontend/src/finance.tsx` | Test rollback atomic + RBAC Admin-only (403 Staff/Member) + secret redaction ở cả 3 service + live gateway + Browser QA | 3 endpoint `/api/audit/membership`, `/api/payments/admin/audit-logs`, `/api/audit/booking` |
+| FIX-10 | P1 | TV3 | **PASS** | `services/booking/app/rooms.py`, `classes.py`, `models.py`, `schemas.py`, `migrations/versions/0006_sessions_rooms_audit.py`, `infra/caddy/Caddyfile`, `frontend/src/rooms.tsx`, `booking.tsx`, `main.tsx` | `test_hardening.py` (overlap phòng, vượt sức chứa, phòng inactive, lớp tiếp giáp, lock order) + live gateway + Browser QA | Đã tạo & gán phòng tập `Studio Browser QA` trên trình duyệt thực tế |
+| FIX-11 | P1 | TV3 | **PASS** | `services/booking/app/class_attendance.py`, `schemas.py`, `frontend/src/booking.tsx` | `test_hardening.py` (`test_fix11_admin_attendance_correction_audit_and_guards`) | Chỉ Admin hiệu chỉnh `ATTENDED <-> NO_SHOW` kèm lý do & audit; Staff/Member nhận 403 |
+| FIX-12 | P1 | All | **PASS** | `services/payment/app/admin.py` (`/cash-by-staff`), `frontend/src/finance.tsx`, `frontend/src/people.tsx` | `test_reconciliation.py` + live gateway + Browser QA (tìm `GF990001`, cash-by-staff, hồ sơ hợp nhất) | Giữ nguyên database-per-service, ghép dữ liệu ở UI qua API có phân quyền |
+| FIX-13 | P0 | TV1+TV3 | **BLOCKED_EXTERNAL** | Adapter & overlays `compose.firebase.yaml`, `compose.booking-firebase.yaml` giữ nguyên vẹn | Test đầy đủ fake adapter (`test_avatar.py`, `test_trainer_avatar.py` PASS); thiếu bucket/JSON service account thật cho `FB01`/`FB02` | Ghi rõ blocker & hướng dẫn bật trong `docs/release-notes-v1.0.1.md` |
+| FIX-14 | P0 | TV2 | **BLOCKED_EXTERNAL** | Adapter VNPay PAY 2.1.0 + QueryDR 2.1.0 hoàn chỉnh | 26 pytest + 4 PostgreSQL concurrency PASS bằng vector/mock chuẩn VNPay; thiếu `VNPAY_TMN_CODE`/`VNPAY_HASH_SECRET`/`VNPAY_RETURN_URL` thật cho `DEP04` | Ghi rõ blocker & hướng dẫn cấu hình trong `docs/release-notes-v1.0.1.md` |
+| FIX-15 | P0 | All | **PASS** | `scripts/verify_release.ps1`, `demo.py`, `verify_recovery.py`, test suites cả 3 service | 110/110 backend tests + 27/27 live integration + DEP03 restart + Browser QA 3 vai trò (0 lỗi console/HTTP) | Xem đầy đủ tại [hardening-test-report.md](hardening-test-report.md) |
+| FIX-16 | P0 | All | **PASS** | `.env.example`, `README.md`, `services/payment/README.md`, `docs/*`, `deliverables/*`, `deliverables/GymFlow-v1.0.1-source.zip` | Đóng gói ZIP nguồn sạch, quét secret, giải nén sang thư mục tạm và kiểm chứng `npm ci && npm run build` + `docker compose config` | Ghi chú blocker nhỏ: thiếu `python-docx`/`python-pptx`/LibreOffice nên đã cung cấp `docs/report-update-v1.0.1.md` sẵn sàng dán vào DOCX/PPTX |
+
+## 2. Migration Heads cuối cùng (Zero Drift Verified)
+
+- **Membership**: `0004_plans_security_audit` (nâng từ `0003_plan_benefits_and_purchase`) — `alembic check` PASS.
+- **Payment**: `0005_querydr_review_audit` (nâng từ `0004_payment_receipts_review`) — `alembic check` PASS.
+- **Booking**: `0006_sessions_rooms_audit` (nâng từ `0005_require_class_trainer`) — `alembic check` PASS.
+
+*(Lưu ý kỹ thuật đã xử lý trong quá trình H4: độ dài cột `alembic_version.version_num` mặc định trên PostgreSQL là `VARCHAR(32)`, nên 2 revision mới của Membership và Booking đã được rút gọn về 25 ký tự để tương thích 100% với bảng phiên bản chuẩn của Alembic.)*
+
+## 3. Toàn bộ phát hiện chủ động ngoài tài liệu (`NEW-01 → NEW-08`) — Đã xử lý
+
+| ID | Mức độ | Vị trí | Mô tả phát hiện | Trạng thái |
+| --- | --- | --- | --- | --- |
+| NEW-01 | High | `scripts/setup_dev.py`, `.env` RC1 | Nâng cấp `.env` RC1 có `PAYMENT_PROVIDER=MOCK` không có cờ `PAYMENT_MOCK_ENABLED` có thể bật Mock ngoài ý muốn ở dev | **FIXED / DOCUMENTED** — Cập nhật `.env.example`, `README.md`, `release-notes-v1.0.1.md` cảnh báo rõ cờ Mock trong khi giữ tương thích test |
+| NEW-02 | High | `frontend/src/cashier.tsx`, `commerce.tsx`, `people.tsx` | Thiếu giao diện phục hồi lượt mua chưa liên kết `payment_order_id` | **FIXED** — Bổ sung nút "Phục hồi đơn" gọi `/resume` trên cả 3 trang |
+| NEW-03 | Medium | `frontend/src/cashier.tsx`, `services/payment/app/api.py` | Thu ngân thiếu nút Hủy đơn CASH đang chờ; replay `/internal/payment-orders` trả raw `order.status` thay vì `effective_order_status` | **FIXED** — Thêm nút Hủy trên UI Thu ngân và trả `effective_order_status` khi replay |
+| NEW-04 | High | `services/booking/app/trainers.py` | Vô hiệu hóa HLV chỉ kiểm tra `starts_at > now`, bỏ sót lớp đang diễn ra | **FIXED** — Đổi sang `ends_at > now_utc()` |
+| NEW-05 | Medium | `services/booking/app/schemas.py` | Số điện thoại Trainer từ chối khoảng trắng/dấu gạch, không đồng nhất với Membership | **FIXED** — Chuẩn hóa input giống Membership |
+| NEW-06 | Medium | `frontend/src/overview.tsx`, `finance.tsx` | Dashboard chỉ hiện số đơn REVIEW hôm nay, che khuất đơn REVIEW cũ và đơn có `SUCCESS_AFTER_ORDER_CLOSED` | **FIXED** — Thêm `review_backlog_count` toàn thời gian + nút lọc nhanh |
+| NEW-07 | Medium | `frontend/src/api.ts` | Thiếu thông báo tiếng Việt cho các mã lỗi mới & cũ | **FIXED** — Bổ sung đầy đủ bảng ánh xạ mã lỗi tiếng Việt |
+| NEW-08 | Medium | `frontend/src/booking.css`, `booking.tsx`, `main.tsx` | **Phát hiện qua Browser QA thực tế**: (1) Danh sách `"Đang tập"` ở `/attendance` bị bóp cột tên xuống ~50px do thừa kế lưới 3 cột của `.attendance-members > li`; (2) Đăng xuất rồi đăng nhập vai trò khác trên cùng máy quầy bị chuyển hướng về URL cũ gây trang "không có quyền" | **FIXED & RE-VERIFIED IN BROWSER** — Đã tách class `.attendance-open-list`/`.attendance-open-row` (khoảng cách form `+13.25px`, 0 chồng lấn) và xóa `state.from` khi chủ động đăng xuất; xác nhận lại 100% trên trình duyệt |

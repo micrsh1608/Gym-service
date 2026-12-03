@@ -1,6 +1,9 @@
 {
 	admin off
 	auto_https off
+	servers {
+		trusted_proxies static private_ranges
+	}
 }
 
 :8080 {
@@ -10,7 +13,13 @@
 		X-Content-Type-Options nosniff
 		Referrer-Policy no-referrer
 		X-Frame-Options DENY
-		Content-Security-Policy "default-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+		Cross-Origin-Opener-Policy same-origin-allow-popups
+		Content-Security-Policy "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src 'self' https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/; img-src 'self' blob: data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+	}
+	@email_token path /verify-email /reset-password
+	header @email_token {
+		Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+		Cache-Control no-store
 	}
 	@api path /api /api/*
 	header @api Cache-Control no-store
@@ -19,7 +28,13 @@
 		respond `{"status":"ok","service":"gateway"}` 200
 	}
 
-	@membership path /api/auth/* /api/profile/* /api/members /api/members/* /api/plans /api/plans/* /api/subscriptions/*
+	# Block provider-only callbacks on the public application port before broad /api/payments/* matcher.
+	@blocked_callbacks path /api/payments/sepay/webhook /api/payments/vnpay/ipn /api/payments/vnpay/return
+	handle @blocked_callbacks {
+		respond 404
+	}
+
+	@membership path /api/auth/* /api/profile/* /api/members /api/members/* /api/staff /api/staff/* /api/plans /api/plans/* /api/subscriptions/* /api/notifications /api/notifications/* /api/policies /api/policies/* /api/audit/membership
 	handle @membership {
 		reverse_proxy membership:8000
 	}
@@ -29,7 +44,7 @@
 		reverse_proxy payment:8000
 	}
 
-	@booking path /api/classes /api/classes/* /api/bookings/* /api/attendance /api/attendance/*
+	@booking path /api/trainers /api/trainers/* /api/rooms /api/rooms/* /api/classes /api/classes/* /api/bookings/* /api/attendance /api/attendance/* /api/kiosk /api/kiosk/* /api/audit/booking
 	handle @booking {
 		reverse_proxy booking:8000
 	}
@@ -47,11 +62,18 @@
 :8081 {
 	request_header -X-Service-Token
 	header Cache-Control no-store
-	@callback {
+	@sepay_webhook {
+		method POST
+		path /api/payments/sepay/webhook
+	}
+	handle @sepay_webhook {
+		reverse_proxy payment:8000
+	}
+	@vnpay_legacy_callback {
 		method GET
 		path /api/payments/vnpay/ipn /api/payments/vnpay/return
 	}
-	handle @callback {
+	handle @vnpay_legacy_callback {
 		reverse_proxy payment:8000
 	}
 	handle {

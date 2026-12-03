@@ -49,6 +49,10 @@
 }
 
 .plan-duration { font-size: .87rem; }
+.plan-benefits { display: flex; align-items: center; gap: 8px; color: #345844; font-size: .83rem; font-weight: 600; }
+.plan-benefits svg { flex-shrink: 0; }
+.payment-methods { margin-bottom: 20px; max-width: 470px; }
+.payment-methods > label { font-size: .875rem; font-weight: 700; }
 .plan-duration svg, .payment-provider svg { flex-shrink: 0; color: #4c7159; }
 .money, .plan-card .price { font-variant-numeric: tabular-nums; }
 

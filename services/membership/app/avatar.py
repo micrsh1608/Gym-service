@@ -4,7 +4,7 @@ from io import BytesIO
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Request, Response
-from PIL import Image
+from PIL import Image, ImageOps
 from python_multipart.exceptions import MultipartParseError
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
@@ -15,7 +15,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.requests import ClientDisconnect
 
 from .accounts import account_by_id, member_by_id
-from .auth import SignedIn, require_role
+from .auth import Principal, SignedIn, invalid_token, require_role
 from .database import Database
 from .errors import ApiError
 from .models import User
@@ -105,11 +105,15 @@ def image_extension(data: bytes, content_type: str) -> str:
         raise invalid_image()
     try:
         with Image.open(BytesIO(data), formats=list(IMAGE_TYPES)) as image:
-            mime, extension = IMAGE_TYPES[image.format]
+            detected_type = IMAGE_TYPES.get("JPEG" if image.format == "MPO" else image.format)
+            if detected_type is None:
+                raise invalid_image()
+            mime, extension = detected_type
             if mime != content_type:
                 raise invalid_image()
             width, height = image.size
-            frames = getattr(image, "n_frames", 1)
+            # Phone JPEGs can include auxiliary MPO images. Avatars use the primary image.
+            frames = 1 if image.format == "MPO" else getattr(image, "n_frames", 1)
             if max(width, height) > MAX_SIDE or frames > MAX_FRAMES or width * height * frames > MAX_DECODED_PIXELS:
                 raise invalid_image()
             image.verify()
@@ -120,6 +124,23 @@ def image_extension(data: bytes, content_type: str) -> str:
     except (EOFError, OSError, SyntaxError, ValueError, Image.DecompressionBombError) as error:
         raise invalid_image() from error
     return extension
+
+
+def prepare_image(data: bytes, content_type: str) -> tuple[bytes, str]:
+    extension = image_extension(data, content_type)
+    with Image.open(BytesIO(data), formats=list(IMAGE_TYPES)) as image:
+        if image.format == "MPO":
+            output = BytesIO()
+            ImageOps.exif_transpose(image).convert("RGB").save(output, format="JPEG", quality=90)
+            data = output.getvalue()
+            if len(data) > MAX_AVATAR_BYTES:
+                raise too_large()
+    return data, extension
+
+
+def object_prefix(user_id: UUID, role: str) -> str:
+    folder = {"MEMBER": "members", "STAFF": "staff", "ADMIN": "admins"}[role]
+    return f"gymflow/{folder}/{user_id}/avatars/"
 
 
 def get_storage(request: Request) -> AvatarStorage:
@@ -150,12 +171,15 @@ def current_key(database: Session, user_id: UUID, *, member_only: bool = False) 
         return user.avatar_object_key
 
 
-def replace_avatar(request: Request, database: Session, user_id: UUID, data: bytes, media_type: str) -> None:
-    extension = image_extension(data, media_type)
-    current_key(database, user_id)
+def replace_avatar(request: Request, database: Session, principal: Principal, data: bytes, media_type: str) -> None:
+    data, extension = prepare_image(data, media_type)
+    user_id = principal.user_id
+    with database.begin():
+        if not principal.matches_account(account_by_id(database, user_id)):
+            raise invalid_token()
     storage = get_storage(request)
     correlation_id = request.state.correlation_id
-    new_key = f"avatars/{user_id}/{uuid4()}.{extension}"
+    new_key = f"{object_prefix(user_id, principal.role)}{uuid4()}.{extension}"
     try:
         storage.put(new_key, data, media_type)
     except StorageCollision as error:
@@ -167,6 +191,8 @@ def replace_avatar(request: Request, database: Session, user_id: UUID, data: byt
     try:
         with database.begin():
             user = lock_account(database, user_id)
+            if not principal.matches_account(user):
+                raise invalid_token()
             previous_key = user.avatar_object_key
             user.avatar_object_key = new_key
     except (ApiError, SQLAlchemyError):
@@ -213,7 +239,7 @@ def read_avatar(request: Request, database: Session, user_id: UUID, *, member_on
 @router.put(AVATAR_URL, openapi_extra=MULTIPART_SCHEMA)
 async def upload_avatar(request: Request, principal: SignedIn, database: Database) -> dict[str, str]:
     data, content_type = await uploaded_image(request)
-    await run_in_threadpool(replace_avatar, request, database, principal.user_id, data, content_type)
+    await run_in_threadpool(replace_avatar, request, database, principal, data, content_type)
     return {"avatar_url": AVATAR_URL}
 
 
@@ -226,6 +252,8 @@ def own_avatar(request: Request, principal: SignedIn, database: Database) -> Res
 def delete_avatar(request: Request, principal: SignedIn, database: Database) -> Response:
     with database.begin():
         user = lock_account(database, principal.user_id)
+        if not principal.matches_account(user):
+            raise invalid_token()
         key = user.avatar_object_key
         if key is None:
             return Response(status_code=204)

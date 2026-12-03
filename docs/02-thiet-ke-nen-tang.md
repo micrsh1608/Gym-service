@@ -1,381 +1,502 @@
-# GymFlow — Thiết kế nền tảng
+# GymFlow 2.0 · Thiết kế, Dữ liệu và Triển khai (v2.0.1)
 
-Đồ án cuối kỳ môn Kiến trúc hướng dịch vụ · Thiết kế v1 để nhóm thống nhất trong giai đoạn 23–25/11/2026.
+GymFlow v2.0.1 phục vụ vận hành thực tế của một phòng tập theo kiến trúc **3 Microservices (`Database-per-Service`)**, giữ nguyên ranh giới nghiệp vụ **Membership**, **Payment**, **Booking** với 3 vai trò tài khoản (**Admin**, **Staff**, **Member**) và ngữ cảnh **Smart Kiosk công cộng** (`GYM` / `CLASS`, xác thực bằng HttpOnly device cookie có thể thu hồi). Toàn bộ hệ thống dùng VND nguyên, lưu thời điểm UTC và hiển thị theo múi giờ Việt Nam (`Asia/Ho_Chi_Minh`, UTC+7).
 
-Đọc cùng [kế hoạch 14 ngày](01-ke-hoach-14-ngay.md), [hợp đồng API và sự kiện](03-hop-dong-api-su-kien.md) và [kịch bản kiểm thử và bảo vệ](04-kiem-thu-va-bao-ve.md).
+## 1. Yêu cầu và Ca sử dụng (v2.0.1)
 
-## 1. Đặc tả yêu cầu
-
-GymFlow hỗ trợ một phòng gym quản lý hội viên, gói tập, giao dịch mua và gia hạn, lịch lớp, đặt chỗ và check-in. Mục tiêu nghiệm thu là một hội viên có thể đăng ký, mua gói, nhận kích hoạt, đặt lớp và được nhân viên xác nhận lượt tập. Admin có thể quản lý dữ liệu vận hành và xem thống kê từ hệ thống.
-
-| Vai trò | Nghiệp vụ chính |
+| Vai trò | Ca sử dụng chính |
 | --- | --- |
-| Khách | Đăng ký tài khoản Member, đăng nhập và xem gói đang bán. |
-| Member | Xem và sửa hồ sơ của mình, mua hoặc gia hạn gói, theo dõi thanh toán, đặt/hủy lớp và xem lịch sử của mình. |
-| Staff | Quản lý lịch lớp, tra cứu hội viên để xác minh gói, check-in và xem dữ liệu vận hành cần thiết. |
-| Admin | Quản lý hội viên và gói tập, quản lý lớp và check-in, xem dashboard và dữ liệu phục vụ vận hành. |
-| VNPay Sandbox | Tiếp nhận yêu cầu thanh toán, chuyển trình duyệt về Return URL và gửi IPN đến Payment Service. |
-| Firebase Storage | Lưu object avatar. Membership Service kiểm tra quyền trước khi thao tác với object. |
+| **Khách** | Đọc trang **Điều khoản & Chính sách hội viên (`/policy`)** công khai (gắn rõ thông báo bản Demo đồ án); đăng ký hội viên (yêu cầu đồng ý chính sách phiên bản `2026.11.v1` + xác minh email 1 lần), đăng nhập mật khẩu (rate limit bền vững), đăng nhập **Google Identity Services (GIS)**, quên/đặt lại mật khẩu chống dò email |
+| **Hội viên** | Quản lý hồ sơ/ảnh đại diện (Firebase Storage), bật/tắt nhận email thông báo, liên kết Google, xem & thu hồi phiên đăng nhập; so sánh quyền lợi gói tập (**Basic 0/0**, **Standard 7d/3**, **Premium 14d/5**), mua gói mới / gia hạn nối tiếp / **Add-on quyền lớp (+50.000đ)** theo đúng thời hạn gói gốc, xác nhận chính sách trước khi mua nếu chưa đồng ý; thanh toán **SePay VietQR (Test mode)** hoặc tiền mặt; mở **Thẻ hội viên số (`/pass`)** Dynamic QR RS256 30s; đặt/hủy lớp (mốc hủy muộn **`<4h`**), vào **Waitlist FIFO** (hold **`10p`**, cắt chào **`T-15p`**), theo dõi hạn mức đặt lớp, điểm vi phạm 30 ngày & **khóa đặt lớp 7 ngày**; đọc & quản lý thông báo tại **Trung tâm thông báo (`/notifications`)** |
+| **Nhân viên** | Tạo/tra cứu hội viên, thu ngân tiền mặt & in biên nhận, quản lý lịch lớp gắn HLV & phòng tập, điểm danh & báo **sự cố điểm danh** (ngăn phạt oan khi tự chốt lớp), chốt lớp thủ công (có tùy chọn **miễn phạt `waive_no_show_strikes`**), xử lý hàng đợi lớp `NEEDS_REVIEW`, check-in/check-out thủ công kèm lý do kiểm toán (dự phòng khi Kiosk lỗi) & đóng bất thường phiên quên check-out |
+| **Quản trị viên** | Toàn bộ quyền Nhân viên + cấu hình hạng gói (`booking_advance_days`, `max_future_bookings`, `allows_waitlist`), quản lý phòng tập/HLV/nhân viên, cấp mật khẩu tạm thu hồi phiên xuyên 3 service, **quản lý Smart Kiosk (`/kiosk/devices`)** với chế độ cổng `ENTRY`/`EXIT`/`BIDIRECTIONAL` & cấp mã kích hoạt 1 lần/thu hồi, **gỡ điểm vi phạm** (tự thu hồi lệnh khóa 7 ngày liên quan, không thay thế bằng điểm khác) & hiệu chỉnh điểm danh (`ATTENDED ↔ NO_SHOW`), Tài chính (tách doanh thu SePay Test / Tiền mặt / VNPay lịch sử, đối soát SePay API v2 & VNPay QueryDR, **Hàng đợi xử lý ngoại lệ Add-on `REQUIRES_REVIEW`**) và kiểm toán cả 3 service |
+| **Smart Kiosk** | Kích hoạt bằng mã ngắn hạn 1 lần nhận cookie HttpOnly (`Path=/api/kiosk`); chế độ **`ENTRY`** chỉ check-in (chặn `409 ALREADY_CHECKED_IN`, không lật sang check-out), chế độ **`EXIT`** chỉ check-out (không cần gọi kiểm tra quyền gói, luôn hướng dẫn an toàn thoát hiểm vật lý), chế độ **`BIDIRECTIONAL`** tự chọn vào/ra + debounce 10s; **Class Kiosk** điểm danh trong `[starts_at-15p, ends_at)` mà không lộ roster hay PII |
 
-| Mã | Yêu cầu chức năng | Điều kiện nghiệm thu |
-| --- | --- | --- |
-| FR-01 | Đăng ký, đăng nhập, hồ sơ và quản trị hội viên. | Email chuẩn hóa duy nhất, đăng ký cấp vai trò Member, API giới hạn dữ liệu theo vai trò và chủ sở hữu. |
-| FR-02 | Quản lý gói và mua/gia hạn. | Admin cập nhật gói, Member mua theo giá và thời hạn chụp tại lúc tạo đơn. Khoảng hiệu lực chỉ xuất hiện khi xác nhận thanh toán. |
-| FR-03 | Checkout và lịch sử thanh toán. | Tạo đơn theo subscription và hỗ trợ VNPay Sandbox hoặc Mock dev/test. Người dùng xem trạng thái lưu tại Payment Service. Callback lặp giữ nguyên số lần ghi nhận. |
-| FR-04 | Quản lý lớp và đặt/hủy chỗ. | Staff/Admin quản lý lịch, Member đủ điều kiện mới được đặt. Hai yêu cầu tranh chỗ cuối chỉ tạo một booking thành công. |
-| FR-05 | Check-in và lịch sử tham gia. | Staff/Admin xác minh gói còn hiệu lực và ghi nhận tối đa một lượt mỗi ngày địa phương cho một hội viên. |
-| FR-06 | Avatar riêng tư và dashboard cơ bản. | Member thay/xem/xóa avatar của mình. Người có quyền xem avatar qua API đã xác thực. Dashboard hiển thị số liệu đọc từ các service sở hữu dữ liệu. |
-
-QR động, hoàn tiền, PT cá nhân, quản lý thiết bị và nhiều chi nhánh nằm ngoài phạm vi nghiệm thu chính. QueryDR tự động thuộc phần mở rộng nếu tài khoản Sandbox hỗ trợ. Nếu kết quả thanh toán chưa xác định, đơn giữ `PENDING` để đối soát.
-
-### Yêu cầu phi chức năng
-
-| Mã | Yêu cầu | Cách chứng minh |
-| --- | --- | --- |
-| NFR-01 | Bảo mật tài khoản và phân quyền tài nguyên. | Hash mật khẩu bằng Argon2id. Kiểm tra chữ ký RS256, `iss`, `aud`, `exp` và quyền tại service. Test Member gọi API Admin trả `403` và Member đọc dữ liệu của người khác bị từ chối. |
-| NFR-02 | Cô lập dữ liệu và API nội bộ. | Mỗi service dùng tài khoản DB riêng. Chứng minh Caddy trả `404` với đường dẫn nội bộ, service trực tiếp từ chối credential thiếu hoặc sai. |
-| NFR-03 | Xử lý lặp an toàn. | IPN hoặc event lặp chỉ ghi nhận một lần, gia hạn chỉ được cộng một lần, một lớp không có booking trùng còn hiệu lực. |
-| NFR-04 | Phục hồi gián đoạn. | Tắt RabbitMQ hoặc Membership trong thử nghiệm. Đơn đã xác nhận và dữ liệu outbox còn trong DB. Sau khi thành phần phục hồi, subscription có khoảng hiệu lực đúng một lần. |
-| NFR-05 | Quan sát được một giao dịch xuyên service. | Tìm được `correlation_id` trong log REST, outbox và consumer. Log có service, request/event ID, kết quả và thời lượng. Loại mật khẩu, JWT, key và thông tin nhạy cảm khỏi log. |
-| NFR-06 | Dựng lại được môi trường demo. | Từ bản clone sạch, cấu hình `.env`, chạy Compose, migration, seed lặp và smoke test. Lưu lại kết quả và thời gian dựng thực tế. |
-| NFR-07 | Lỗi được phản hồi trong thời gian giới hạn. | Đề xuất timeout REST nội bộ 3 giây mỗi lần gọi, xác nhận qua test lỗi phụ thuộc và điều chỉnh bằng số đo. UI có trạng thái tải, rỗng, lỗi và chờ xác nhận. |
-
-## 2. Ngữ cảnh và use case
+## 2. Kiến trúc container và ranh giới dịch vụ
 
 ```mermaid
 flowchart LR
-    Member[Hội viên] --> GymFlow[GymFlow]
-    Staff[Nhân viên] --> GymFlow
-    Admin[Quản trị viên] --> GymFlow
-    GymFlow -->|Checkout| VNPay[VNPay Sandbox]
-    VNPay -->|Return và IPN| GymFlow
-    GymFlow -->|Đọc và ghi avatar| Firebase[Firebase Storage]
+    UI["React 19 PWA (Desktop / Mobile)"] --> GW["Caddy Gateway :8080"]
+    KT["Smart Kiosk (/kiosk/gym, /kiosk/class)"] --> GW
+    SP["SePay Webhook (HTTPS Tunnel)"] -->|"POST /api/payments/sepay/webhook"| CB["Caddy Callback :8081"]
+    VP["VNPay Legacy Callback"] -.->|"GET legacy only"| CB
+    CB --> P["Payment Service"]
+    P -->|"GET /v2/transactions (Reconcile)"| SPAPI["SePay Sandbox API v2"]
+    GW --> M["Membership Service"]
+    GW --> P
+    GW --> B["Booking Service"]
+    M --> MD[("gym_membership")]
+    P --> PD[("gym_payment")]
+    B --> BD[("gym_booking")]
+    M <-->|"Internal REST + Service Token"| P
+    B -->|"Verify actor/sid & plan entitlements"| M
+    PD --> W["Payment Outbox Worker"]
+    BD --> BW["Booking Waitlist, Lifecycle & Outbox Worker"]
+    W -->|"payment.*"| Q["RabbitMQ (gymflow.events + Retry/DLQ)"]
+    BW -->|"booking.*"| Q
+    Q -->|"membership.payment-succeeded & membership.booking-notifications"| C["Membership Consumer & Reminder Worker"]
+    C --> MD
+    M --> FM["Firebase Storage (Members)"]
+    B --> FT["Firebase Storage (Trainers)"]
+    M --> EXT["Google JWKS & Gmail SMTP TLS"]
+    C -.->|"SMTP TLS (Non-blocking)"| EXT
 ```
 
-```mermaid
-flowchart LR
-    Guest[Khách]
-    Member[Member]
-    Staff[Staff]
-    Admin[Admin]
-    subgraph GymFlow[GymFlow]
-        Auth((Đăng ký và đăng nhập))
-        Profile((Quản lý hồ sơ))
-        Plans((Xem gói))
-        Purchase((Mua và gia hạn))
-        Pay((Theo dõi thanh toán))
-        Book((Đặt và hủy lớp))
-        History((Xem lịch sử cá nhân))
-        Classes((Quản lý lịch lớp))
-        CheckIn((Xác minh gói và check-in))
-        Search((Tra cứu hội viên))
-        Manage((Quản lý hội viên và gói))
-        Dashboard((Xem dashboard))
-    end
-    Guest --> Auth & Plans
-    Member --> Auth & Profile & Plans & Purchase & Pay & Book & History
-    Staff --> Auth & Classes & CheckIn & Search
-    Admin --> Auth & Classes & CheckIn & Manage & Dashboard
-```
+- **Tách cổng Gateway**: cổng `8080` phục vụ SPA/PWA và API người dùng/Kiosk (gồm `/api/notifications*`, `/api/policies*`), chặn webhook & `/internal/*`. Cổng `8081` chỉ proxy `POST /api/payments/sepay/webhook` và `GET` VNPay legacy.
+- **Đặc quyền tối thiểu (Least Privilege)**: `membership-consumer` chỉ nạp cấu hình DB + RabbitMQ + SMTP (`SmtpMailSettings`), không gắn khóa bí mật JWT hay token nội bộ.
+- **Thứ tự khóa toàn cục trong Booking**: mọi giao dịch đều khóa `lock_member` (theo thứ tự UUID tăng dần nếu nhiều hội viên) **trước** `lock_class` (theo UUID tăng dần) và không bao giờ giữ khóa DB khi gọi HTTP sang Membership.
 
-## 3. Kiến trúc và triển khai
-
-```mermaid
-flowchart TB
-    Client[Trình duyệt]
-    VNPay[VNPay Sandbox]
-    Firebase[Firebase Storage]
-    Tunnel[HTTPS tunnel dành cho callback Sandbox]
-    subgraph Compose[Docker Compose]
-        Gateway[Caddy]
-        Web[React + Vite + TypeScript + Tailwind]
-        Membership[Membership FastAPI]
-        Payment[Payment FastAPI]
-        Booking[Booking và Attendance FastAPI]
-        Relay[Payment outbox worker]
-        Broker[RabbitMQ]
-        MDB[(Membership PostgreSQL)]
-        PDB[(Payment PostgreSQL)]
-        BDB[(Booking PostgreSQL)]
-    end
-    Client --> Gateway
-    Client -->|Payment URL| VNPay
-    VNPay -->|IPN qua HTTPS| Tunnel
-    Client -->|Return qua HTTPS nếu cần| Tunnel
-    Tunnel --> Gateway
-    Gateway --> Web & Membership & Payment & Booking
-    Membership --> MDB
-    Payment --> PDB
-    Booking --> BDB
-    Membership -->|REST tạo payment order| Payment
-    Booking -->|REST kiểm tra eligibility| Membership
-    Relay -->|Đọc outbox| PDB
-    Relay -->|payment.succeeded| Broker
-    Broker -->|Queue durable| Membership
-    Membership -->|Admin SDK| Firebase
-```
-
-- Membership sở hữu tài khoản, gói, khoảng hiệu lực và hồ sơ. Payment sở hữu đơn, lần thanh toán, kết quả và outbox. Booking sở hữu lớp, lịch đặt và check-in. Mỗi API dùng Python 3.12, FastAPI và SQLAlchemy, có Alembic migration, Dockerfile, `/health` và `/ready` riêng. Có thể dùng một PostgreSQL server trong Compose với ba database, ba tài khoản riêng và quyền kết nối được kiểm tra.
-- Caddy định tuyến frontend và các API công khai. Ba service, PostgreSQL và RabbitMQ dùng mạng Compose, tránh mở cổng ra ngoài nếu không cần. Tuyến tunnel dành cho thử nghiệm chỉ cho phép Return và IPN VNPay cần thiết. Trình duyệt đi từ Payment URL sang VNPay rồi theo Return đến trang kết quả tại `APP_WEB_BASE_URL` cố định trong cấu hình, trên địa chỉ mà máy demo truy cập được.
-- Membership giữ private key RS256. Payment và Booking nhận public key. Với REST nội bộ, dùng credential riêng theo cặp caller–callee, giới hạn endpoint theo danh tính caller. Sinh secrets ngoài repo và cấp cho container đúng phạm vi qua cấu hình môi trường hoặc Docker secrets.
-- Dùng REST cho quyết định cần đồng bộ như tạo đơn hoặc kiểm tra quyền đặt lớp. Dùng RabbitMQ với aio-pika cho thông báo thanh toán thành công vì Membership có thể kích hoạt gói sau khi phục hồi. Trình duyệt đọc trạng thái từ hai service, hiển thị riêng đơn đã thanh toán và gói đang chờ kích hoạt.
-- Truyền `X-Correlation-ID` qua REST nội bộ. Payment lưu correlation ID liên kết với đơn để gắn lại khi callback đến, đưa cùng ID vào payload outbox và log consumer. Gateway chỉ giữ giá trị client gửi nếu đúng định dạng UUID. Nếu thiếu hoặc sai định dạng, gateway tạo UUID mới. Theo dõi trạng thái outbox và sự kiện bị dead-letter bằng ID này để truy nguyên lỗi demo.
-
-Ba service phản ánh ba nhóm dữ liệu có quy tắc ghi khác nhau. Đổi lại, nhóm cần vận hành broker và xử lý các khoảng thời gian trạng thái chưa đồng bộ. PostgreSQL bảo vệ tính nhất quán trong phạm vi từng service. API và event là ranh giới giữa các service.
-
-### Cấu trúc monorepo đề xuất
-
-```text
-gymflow/
-├── compose.yaml
-├── .env.example
-├── frontend/                 # React, Vite, TypeScript và Tailwind
-├── infra/
-│   ├── caddy/Caddyfile       # tuyến công khai và callback Sandbox
-│   └── postgres/            # khởi tạo 3 database và vai trò tương ứng
-├── services/
-│   ├── membership/          # app, alembic, tests và Dockerfile
-│   ├── payment/             # app, outbox worker, alembic, tests và Dockerfile
-│   └── booking/             # app, alembic, tests và Dockerfile
-├── scripts/                  # seed và smoke test xuyên service
-└── docs/                     # đặc tả, hợp đồng, kiểm thử và hướng dẫn demo
-```
-
-Trong `app` của mỗi service, tổ chức phần HTTP tại `api`, kiểu dữ liệu tại `schemas`, mô hình tại `models`, truy cập dữ liệu tại `repositories`, nghiệp vụ tại `services` và cấu hình tại `core`. Migration thuộc service sở hữu DB tương ứng.
-
-## 4. Mô hình dữ liệu
-
-Mỗi sơ đồ dưới đây biểu diễn một database. UUID do service khác cấp là tham chiếu nghiệp vụ. Chỉ khai báo foreign key cho các bảng trong cùng database. Lưu thời điểm bằng `timestamptz` và trao đổi qua ISO 8601 UTC. Ngày check-in dùng múi giờ `Asia/Ho_Chi_Minh`.
-
-### Membership
+## 3. ERD Membership (head `0009_notifications_policies`)
 
 ```mermaid
 erDiagram
-    USERS ||--o{ SUBSCRIPTIONS : purchases
-    MEMBERSHIP_PLANS ||--o{ SUBSCRIPTIONS : provides
-    SUBSCRIPTIONS ||--o{ PROCESSED_EVENTS : receives
+    USERS ||--o{ AUTH_IDENTITIES : links
+    USERS ||--o{ AUTH_SESSIONS : signs_in
+    AUTH_SESSIONS ||--o{ AUTH_REFRESH_TOKENS : rotates
+    USERS ||--o{ AUTH_ACTION_TOKENS : verifies_or_resets
+    USERS ||--o{ SUBSCRIPTIONS : owns
+    MEMBERSHIP_PLANS ||--o{ SUBSCRIPTIONS : snapshotted
+    SUBSCRIPTIONS ||--o{ PROCESSED_EVENTS : consumes
+    USERS ||--o{ NOTIFICATIONS : receives
+    NOTIFICATIONS ||--o{ NOTIFICATION_DELIVERIES : delivers
+    USERS ||--o{ MEMBER_POLICY_CONSENTS : accepts
     USERS {
         uuid id PK
-        text email UK
-        text password_hash
-        text display_name
-        text role
-        boolean is_active
-        text avatar_object_key
-        datetime created_at
+        string email UK
+        string password_hash
+        string display_name
+        string role
+        bool is_active
+        string member_code UK
+        timestamp email_verified_at
+        bool email_verification_required
+        bool email_notifications_enabled
+        int token_version
+        bool must_change_password
+        string avatar_object_key
     }
     MEMBERSHIP_PLANS {
         uuid id PK
-        text name
+        string name
         bigint amount_vnd
         int duration_days
-        boolean is_active
+        bool is_active
+        bool allows_gym
+        bool allows_group_classes
+        int booking_advance_days
+        int max_future_bookings
+        bool allows_waitlist
     }
     SUBSCRIPTIONS {
         uuid id PK
         uuid member_id FK
         uuid plan_id FK
-        text idempotency_key
-        text plan_name_snapshot
-        bigint amount_vnd
-        text currency
-        int duration_days
-        text payment_status
+        uuid upgrade_target_subscription_id FK
+        string payment_method
+        string payment_status
+        string fulfillment_status
+        string fulfillment_reason
+        timestamp fulfillment_resolved_at
+        uuid fulfillment_resolved_by
+        string fulfillment_resolution_note
         uuid payment_order_id UK
-        datetime starts_at
-        datetime ends_at
-        datetime created_at
+        bigint amount_vnd
+        int duration_days
+        bool allows_gym_snapshot
+        bool allows_classes_snapshot
+        int booking_advance_days_snapshot
+        int max_future_bookings_snapshot
+        bool allows_waitlist_snapshot
+        timestamp starts_at
+        timestamp ends_at
+    }
+    NOTIFICATIONS {
+        uuid id PK
+        uuid user_id FK
+        string notification_type
+        string dedup_key UK
+        string title
+        string body
+        string action_route
+        timestamp expires_at
+        timestamp read_at
+        timestamp created_at
+    }
+    NOTIFICATION_DELIVERIES {
+        uuid id PK
+        uuid notification_id FK
+        string channel
+        string status
+        int attempts
+        timestamp next_retry_at
+        timestamp sent_at
+        string last_error
+    }
+    MEMBER_POLICY_CONSENTS {
+        uuid id PK
+        uuid user_id FK
+        string policy_version
+        string source
+        timestamp accepted_at
     }
     PROCESSED_EVENTS {
         uuid event_id PK
         uuid subscription_id FK
-        datetime processed_at
+        string event_type
+        timestamp processed_at
+    }
+    MEMBERSHIP_AUDIT_LOGS {
+        uuid id PK
+        uuid actor_id
+        string action
+        string resource_type
+        string resource_id
+        jsonb after_state
     }
 ```
 
-- Ràng buộc email chuẩn hóa duy nhất, role `ADMIN`/`STAFF`/`MEMBER`, giá và thời hạn dương, unique `(member_id, idempotency_key)`. Subscription lưu tên, giá và số ngày snapshot. Cập nhật gói chỉ ảnh hưởng các lần mua mới.
-- Gói chờ thanh toán có `payment_status=PENDING_PAYMENT` và chưa có thời gian hiệu lực. Gói đã thanh toán có `payment_status=PAID` và `ends_at > starts_at`. API suy ra `SCHEDULED` nếu `now < starts_at`, `ACTIVE` nếu `starts_at ≤ now < ends_at`, `EXPIRED` nếu `now ≥ ends_at`.
-- Consumer khóa hàng hội viên để tuần tự hóa các lần kích hoạt. Gói mới bắt đầu tại `max(now, latest_ends_at)` với `latest_ends_at` là hạn xa nhất của các khoảng đã cấp cho hội viên. Quy trình này giữ các khoảng liên tiếp khi gia hạn. Kiểm thử hai event cho hai giao dịch của cùng người dùng để chứng minh không có khoảng hiệu lực chồng nhau.
-- Kiểm tra event khớp `subscription_id`, `member_id`, `plan_id`, số tiền, tiền tệ và `payment_order_id` nếu đã được ghi nhận. Khi event hợp lệ đến trước lúc REST tạo đơn trả về, consumer có thể gắn `payment_order_id` từ event đã kiểm tra snapshot. Cùng transaction ghi `processed_events` và khoảng hiệu lực, commit trước ack. Event trùng `event_id` hoặc cùng đơn đã kích hoạt được xác nhận an toàn sau khi kiểm tra dữ liệu phù hợp.
-
-### Payment
+## 4. ERD Payment (head `0006_sepay`)
 
 ```mermaid
 erDiagram
-    PAYMENT_ORDERS ||--o| PAYMENT_ATTEMPTS : has
-    PAYMENT_ORDERS ||--o{ OUTBOX_EVENTS : records
+    PAYMENT_ORDERS ||--o{ PAYMENT_ATTEMPTS : attempts
+    PAYMENT_ATTEMPTS ||--o| SEPAY_ATTEMPT_DETAILS : vietqr
+    PAYMENT_ORDERS ||--o{ SEPAY_TRANSACTION_OBSERVATIONS : observes
+    PAYMENT_ORDERS ||--o| CASH_RECEIPTS : cash_ledger
+    PAYMENT_ORDERS ||--o{ PAYMENT_REVIEW_RECORDS : reviews
+    PAYMENT_ORDERS ||--o{ OUTBOX_EVENTS : publishes
     PAYMENT_ORDERS {
         uuid id PK
         uuid subscription_id UK
         uuid member_id
         uuid plan_id
-        text idempotency_key
-        text request_fingerprint
         bigint amount_vnd
-        text currency
-        text provider
-        text status
-        uuid correlation_id
-        datetime created_at
-        datetime paid_at
+        string provider
+        string status
+        uuid idempotency_key UK
+        timestamp paid_at
     }
     PAYMENT_ATTEMPTS {
         uuid id PK
-        uuid order_id FK, UK
-        text provider
-        text txn_ref UK
-        text provider_transaction_no
-        text status
-        text checkout_url
-        datetime created_at
-        datetime expires_at
+        uuid payment_order_id FK
+        string txn_ref UK
+        string provider
+        string provider_transaction_no
+        string status
+        timestamp expires_at
+        timestamp confirmed_at
+    }
+    SEPAY_ATTEMPT_DETAILS {
+        uuid id PK
+        uuid payment_attempt_id FK
+        string payment_code UK
+        string bank_code
+        string bank_account
+        string account_holder
+        bigint amount_vnd
+        string mode
+        timestamp expires_at
+    }
+    SEPAY_TRANSACTION_OBSERVATIONS {
+        uuid id PK
+        string source
+        string source_tx_id
+        string canonical_match_key
+        string transfer_type
+        bigint amount_vnd
+        string matched_code
+        uuid matched_order_id FK
+        string outcome
+        string anomaly_reason
+        timestamp observed_at
     }
     OUTBOX_EVENTS {
         uuid event_id PK
         uuid payment_order_id FK
-        text event_type
+        string event_type
         jsonb payload
         int attempts
-        datetime next_attempt_at
-        datetime published_at
+        timestamp published_at
     }
 ```
 
-- `subscription_id` duy nhất cho một order. Giữ khóa idempotency theo phạm vi nghiệp vụ đã chốt trong hợp đồng. Nếu payload khác cho cùng khóa, trả `409`. Giá nguyên VND dương, lấy từ snapshot Membership. MVP lưu một attempt cho mỗi order với `txn_ref` duy nhất. Ràng buộc duy nhất `(provider, provider_transaction_no)` đối với mã giao dịch đã xác minh nếu có.
-- Đơn khởi đầu `PENDING`, kết thúc `PAID` hoặc `FAILED` khi nhận kết quả xác minh. Timeout, Return đến trước IPN hoặc trạng thái từ nhà cung cấp chưa rõ đều giữ `PENDING`. Đơn `PAID` giữ nguyên trạng thái khi callback đến muộn. Checkout lặp trả lại attempt còn hiệu lực với cùng URL. Attempt hết hạn mà chưa rõ kết quả cần đối soát. Sau thất bại xác định, Member bắt đầu lần mua mới với khóa idempotency mới.
-- Sau khi xác minh chữ ký và merchant của IPN, tìm attempt theo mã tham chiếu, khóa hàng order trước rồi khóa attempt, cùng thứ tự với checkout. Đối chiếu số tiền, mã phản hồi, trạng thái giao dịch từ VNPay và trạng thái đơn hiện tại. Ghi `PAID` và một `payment.succeeded` vào outbox trong cùng transaction, với unique `(payment_order_id, event_type)` cho sự kiện thành công. Return chỉ đọc/điều hướng và trang kết quả đọc trạng thái backend.
-- Relay dùng publisher confirm, exchange và queue durable, và message persistent. Khởi tạo binding trước khi phát để giữ event khi consumer chưa chạy. Chỉ đặt `published_at` sau khi broker xác nhận event được định tuyến. Lỗi publish trả event về lịch retry có backoff. Nếu tiến trình dừng sau khi broker nhận mà trước khi DB commit, lần phát lại dùng cùng `event_id`.
-
-### Booking và Attendance
+## 5. ERD Booking (head `0010_kiosk_standby_outbox`)
 
 ```mermaid
 erDiagram
-    GYM_CLASSES ||--o{ BOOKINGS : receives
+    TRAINERS ||--o{ GYM_CLASSES : teaches
+    TRAINING_ROOMS ||--o{ GYM_CLASSES : hosts
+    GYM_CLASSES ||--o{ BOOKINGS : reserves
+    GYM_CLASSES ||--o{ CLASS_WAITLIST_ENTRIES : queues
+    CLASS_WAITLIST_ENTRIES ||--o{ BOOKING_HOLDS : offers
+    BOOKINGS ||--o{ BOOKING_STRIKES : penalizes
+    BOOKING_RESTRICTIONS ||--o{ BOOKING_STRIKES : consumes
+    KIOSK_DEVICES ||--o{ KIOSK_ACTIVATION_CODES : activates
+    KIOSK_DEVICES ||--o{ KIOSK_SCAN_REQUESTS : deduplicates
+    KIOSK_DEVICES ||--o{ CONSUMED_QR_JTIS : consumes
+    KIOSK_DEVICES ||--o{ ATTENDANCE_RECORDS : scans
+    KIOSK_DEVICES ||--o{ BOOKINGS : marks
     GYM_CLASSES {
         uuid id PK
-        text name
-        text instructor
+        uuid trainer_id FK
+        uuid room_id FK
+        string name
+        timestamp starts_at
+        timestamp ends_at
         int capacity
-        datetime starts_at
-        datetime ends_at
-        text status
+        string status
+        string finalization_status
+        string finalized_by_role
+        bool has_attendance_incident
+        string incident_note
+        string review_reason
+        int schedule_version
     }
     BOOKINGS {
         uuid id PK
         uuid class_id FK
         uuid member_id
-        text status
-        datetime booked_at
-        datetime cancelled_at
+        string status
+        timestamp released_at
+        string release_reason
+        string attendance_source
+        uuid attendance_device_id FK
+        string cancellation_reason
+    }
+    CLASS_WAITLIST_ENTRIES {
+        uuid id PK
+        uuid class_id FK
+        uuid member_id
+        string status
+        timestamp enqueued_at
+        timestamp offered_at
+        timestamp standby_checked_in_at
+    }
+    BOOKING_HOLDS {
+        uuid id PK
+        uuid class_id FK
+        uuid waitlist_entry_id FK
+        uuid member_id
+        string status
+        timestamp expires_at
+        uuid booking_id FK
+    }
+    BOOKING_STRIKES {
+        uuid id PK
+        uuid booking_id FK
+        uuid member_id
+        string strike_type
+        timestamp occurred_at
+        timestamp expires_at
+        bool is_active
+        uuid consumed_by_restriction_id FK
+        timestamp reversed_at
+    }
+    BOOKING_RESTRICTIONS {
+        uuid id PK
+        uuid member_id
+        timestamp starts_at
+        timestamp ends_at
+        string status
+        string reason
+        uuid trigger_strike_id FK
+        timestamp revoked_at
+        string reversal_reason
+    }
+    KIOSK_DEVICES {
+        uuid id PK
+        string name
+        string scope
+        string access_mode
+        uuid assigned_class_id FK
+        string status
+        string credential_hash UK
+    }
+    BOOKING_OUTBOX_EVENTS {
+        uuid event_id PK
+        string event_type
+        string dedup_key UK
+        string correlation_id
+        jsonb payload
+        int attempts
+        timestamp next_retry_at
+        timestamp published_at
     }
     ATTENDANCE_RECORDS {
         uuid id PK
         uuid member_id
         uuid staff_id
-        date local_date
-        datetime checked_in_at
+        string check_in_source
+        uuid check_in_device_id FK
+        timestamp checked_in_at
+        timestamp checked_out_at
+        string check_out_source
+        uuid check_out_device_id FK
+        string closure_kind
+        bool legacy_record
     }
 ```
 
-- Lớp có `capacity > 0`, `ends_at > starts_at` và trạng thái `SCHEDULED` hoặc `CANCELLED`. Mọi thay đổi tác động công suất hoặc lịch đặt dùng cùng lock trên hàng lớp. Khi đã có booking còn hiệu lực, MVP giữ nguyên giờ bắt đầu và chặn giảm sức chứa dưới số chỗ đã đặt. Hủy lớp cập nhật các booking liên quan trong cùng transaction và giữ lịch sử.
-- Booking dùng partial unique index `(class_id, member_id) WHERE status = 'BOOKED'`. Kiểm tra gói có hiệu lực tại giờ bắt đầu lớp, sau đó khóa lớp bằng `SELECT ... FOR UPDATE`, kiểm tra lại giờ bắt đầu/trạng thái và đếm các booking `BOOKED` trước khi tạo. Nếu giờ bắt đầu đã thay đổi sau lần kiểm tra REST, trả `409 CLASS_UNAVAILABLE` để trình duyệt tải lại lớp. Chủ booking hủy trước khi lớp bắt đầu qua `DELETE /api/classes/{id}/book`. Staff/Admin hủy lớp trước giờ bắt đầu qua `DELETE /api/classes/{id}` và xem danh sách đặt chỗ qua `GET /api/classes/{id}/bookings`.
-- Check-in gym độc lập với điểm danh theo lớp. Lấy giờ từ backend, gọi Membership kiểm tra eligibility tại thời điểm đó, sau đó chèn bản ghi với unique `(member_id, local_date)`. `staff_id` lấy từ JWT đã xác thực. Nếu Membership lỗi hoặc quá hạn chờ, trả lỗi phụ thuộc và giữ nguyên dữ liệu Booking.
+---
 
-## 5. Luồng nghiệp vụ xuyên service
+## 6. Bộ 7 Sequence Diagram Nghiệp vụ cốt lõi (v2.0.1)
 
-### Mua gói và xác nhận thanh toán
+### Sequence 1 · SePay VietQR Test Mode → Webhook / Đối soát → Outbox → Membership
 
 ```mermaid
 sequenceDiagram
-    actor Member
-    participant Web as React qua Caddy
+    actor Member as Hội viên
     participant M as Membership
     participant P as Payment
-    participant V as VNPay Sandbox
-    participant R as Outbox relay
+    participant CB as Caddy :8081
     participant Q as RabbitMQ
-    Member->>Web: Chọn gói tập
-    Web->>M: POST /api/subscriptions/purchases
-    M->>M: Lưu PENDING_PAYMENT và snapshot
-    M->>P: POST /internal/payment-orders
-    P->>P: Tạo đơn PENDING hoặc trả đơn theo khóa idempotency
-    P-->>M: payment_order_id
-    M-->>Web: subscription_id và payment_order_id
-    Web->>P: POST /api/payments/{id}/checkout
-    P-->>Web: URL đã ký HMAC-SHA512
-    Web->>V: Chuyển trình duyệt đến cổng thanh toán
-    par Return qua trình duyệt
-        V-->>Web: Chuyển trình duyệt về /api/payments/vnpay/return
-        Web->>P: Gửi query Return
-        P-->>Web: 303 đến trang kết quả tại APP_WEB_BASE_URL đã cấu hình
-        Web->>P: GET /api/payments/{id}
-        P-->>Web: PENDING hoặc trạng thái đã xác nhận
-    and IPN về backend
-        V->>P: GET /api/payments/vnpay/ipn
-        P->>P: Xác minh IPN, ghi đơn và outbox trong một transaction
-        P-->>V: Mã phản hồi IPN sau commit
-        R->>Q: Gửi payment.succeeded với event_id cố định
-        Q-->>R: Publisher confirm
-        Q->>M: Giao event từ queue durable
-        M->>M: Commit processed_events và khoảng hiệu lực
-        M-->>Q: Ack
-    end
-    Web->>M: GET /api/subscriptions/me
-    M-->>Web: Trạng thái gói đã cập nhật
+    Member->>M: POST /api/subscriptions/purchases (method=SEPAY, Idempotency-Key)
+    M->>P: POST /internal/payment-orders (snapshot)
+    P-->>M: 201 Order PENDING
+    Member->>P: POST /api/payments/{id}/checkout
+    P-->>Member: 200 payment_code + qr_image_url (SVG EMVCo) + expires_at
+    Note over CB,P: SePay gửi POST webhook ký HMAC-SHA256 tới :8081
+    CB->>P: POST /api/payments/sepay/webhook (X-SePay-Timestamp, X-SePay-Signature)
+    P->>P: Xác minh HMAC-SHA256 ±300s trước khi parse JSON
+    P->>P: Khóa PaymentOrder -> PaymentAttempt, đối chiếu mã/STK/số tiền/hạn
+    P->>P: Commit PAID + sepay_transaction_observations + outbox_events (payment.succeeded)
+    P-->>Q: Outbox Worker phát sự kiện (publisher confirms)
+    Q->>M: Membership Consumer kiểm tra processed_events + snapshot -> kích hoạt gói ACTIVE + tạo thông báo
 ```
 
-Nếu REST tạo đơn bị timeout, giữ subscription chờ và thử lại bằng cùng `Idempotency-Key`. Payment trả lại cùng order sau khi kiểm tra payload. Nếu IPN gửi lặp, nghiệp vụ ghi nhận trong transaction đầu tiên và giữ ổn định số event. Nếu RabbitMQ hoặc consumer ngừng hoạt động, outbox và queue giữ dữ liệu để xử lý tiếp. Nếu payload sai schema hoặc lệch snapshot, đưa vào luồng dead-letter để kiểm tra. Với lỗi DB tạm thời, dùng retry có giới hạn và backoff.
-
-Adapter Mock dùng cùng bước chuyển trạng thái, outbox và consumer, với nhãn `MOCK`. Chỉ bật xác nhận giả lập khi chạy dev/test, kiểm tra chủ đơn và cấu hình bật rõ ràng. Thanh toán VNPay Sandbox được nghiệm thu riêng bằng merchant test và IPN thực tế. Các reference GitHub dùng để nghiên cứu cấu trúc ký, xác minh và kiểm thử. Adapter được triển khai theo đặc tả VNPay và ràng buộc dữ liệu GymFlow. [Tài liệu VNPay PAY](https://sandbox.vnpayment.vn/apis/docs/thanh-toan-pay/pay.html)
-
-### Đặt lớp và check-in
+### Sequence 2 · Đặt lớp trực tiếp theo Hạn mức Gói, Thứ tự khóa & Outbox Thông báo
 
 ```mermaid
 sequenceDiagram
-    actor Member
-    actor Staff
-    participant B as Booking API qua Caddy
-    participant M as Membership API nội bộ
-    participant D as Booking PostgreSQL
+    actor Member as Hội viên
+    participant B as Booking API
+    participant M as Membership
+    participant BW as Booking Worker
+    participant Q as RabbitMQ
+    participant MC as Membership Consumer
     Member->>B: POST /api/classes/{id}/book
-    B->>M: GET /internal/members/{member_id}/eligibility với at là giờ bắt đầu lớp
-    alt Gói hợp lệ
-        M-->>B: eligible=true
-        B->>D: Khóa lớp, kiểm tra lịch và sức chứa, ghi booking
-        alt Có chỗ và chưa đặt
-            D-->>B: Commit
-            B-->>Member: 201 Đặt lớp thành công
-        else Trùng, hết chỗ hoặc lịch thay đổi
-            B-->>Member: 409 Xung đột
-        end
-    else Gói không hợp lệ hoặc Membership gián đoạn
-        B-->>Member: 403 hoặc 503, giữ nguyên dữ liệu
-    end
-    Staff->>B: POST /api/attendance/check-in
-    B->>M: Kiểm tra gói tại giờ nhận check-in của backend
-    alt Gói hợp lệ
-        B->>D: Ghi một lượt cho member và ngày địa phương
-        B-->>Staff: 201 đã ghi hoặc 409 đã check-in hôm nay
-    else Gói không hợp lệ hoặc Membership gián đoạn
-        B-->>Staff: 403 hoặc 503, giữ nguyên dữ liệu
+    B->>M: GET /internal/members/{id}/eligibility?purpose=GROUP_CLASS&at=starts&until=ends
+    M-->>B: 200 {eligible, booking_advance_days, max_future_bookings, allows_waitlist}
+    Note over B: Kiểm tra cửa sổ đặt trước (starts_at <= now + advance_days)
+    B->>B: lock_member(member_id) -> lock_class(class_id)
+    B->>B: Kiểm tra không có active BookingRestriction (7 ngày), không trùng giờ
+    B->>B: Kiểm tra future_bookings + active_holds < max_future_bookings và chỗ trống
+    B->>B: Commit Booking(BOOKED) + booking_outbox_events(booking.confirmed)
+    B-->>Member: 201 BookingView
+    BW->>Q: Publish booking.confirmed lên gymflow.events
+    Q->>MC: Consumer membership.booking-notifications ghi notifications + notification_deliveries
+```
+
+### Sequence 3 · Smart Waitlist FIFO (Hold 10 phút & Cắt chào T-15 phút)
+
+```mermaid
+sequenceDiagram
+    actor M1 as Hội viên 1 (đã đặt)
+    actor M2 as Hội viên 2 (Waitlist #1)
+    participant B as Booking API & Worker
+    participant M as Membership
+    M2->>B: POST /api/classes/{id}/waitlist/me
+    B->>M: Xác minh GROUP_CLASS + allows_waitlist=true + cửa sổ đặt trước
+    B->>B: lock_member -> lock_class, kiểm tra không bị khóa 7 ngày -> ghi WAITING (FIFO)
+    M1->>B: DELETE /api/classes/{id}/book
+    B->>B: Nếu còn < 4 giờ -> ghi LATE_CANCELLATION + strike (30d); nếu >= 4 giờ -> 0 strike
+    B->>B: Sau commit -> promote_waitlist_for_class (chỉ chào nếu now <= starts_at - 15m)
+    Note over B: expires_at = min(now + 10m, starts_at - 15m), yêu cầu >= 2m phản hồi
+    B->>B: Cấp BookingHold(ACTIVE) + ghi booking.waitlist.offered vào Outbox
+    M2->>B: POST /api/classes/{id}/holds/{hold_id}/accept
+    B->>M: Xác minh lại GROUP_CLASS (nếu 503 giữ nguyên hold)
+    B->>B: lock_member -> lock_class (hold của M2 không bị tính trùng vào cap) -> tạo Booking + Outbox
+```
+
+### Sequence 4 · Tích lũy Vi phạm → Khóa đặt lớp 7 ngày & Giải phóng Hold/Waitlist
+
+```mermaid
+sequenceDiagram
+    actor Member as Hội viên
+    actor Admin as Quản trị viên
+    participant B as Booking API
+    Member->>B: DELETE /api/classes/{id}/book (còn < 4 giờ trước giờ học)
+    B->>B: lock_member -> lock_class
+    B->>B: Ghi BookingStrike (expires_at = now + 30d, consumed_by_restriction_id = NULL)
+    B->>B: Đếm active unconsumed strikes trong 30 ngày == 3
+    B->>B: Tạo BookingRestriction (starts_at = now, ends_at = now + 7d, status = ACTIVE)
+    B->>B: Gắn consumed_by_restriction_id cho đúng 3 strike (không tái sử dụng sau 7 ngày)
+    B->>B: Tự động thu hồi toàn bộ active BookingHold & WAITING entries của Member
+    B->>B: Ghi booking.restriction.created vào Outbox + đẩy Waitlist cho lớp vừa trống
+    Admin->>B: POST /api/bookings/strikes/{strike_id}/reverse (reason bắt buộc)
+    B->>B: lock_member -> đảo ngược strike -> thu hồi BookingRestriction ACTIVE liên quan (status=REVOKED)
+    B->>B: Ghi booking.restriction.revoked vào Outbox + BookingAuditLog
+```
+
+### Sequence 5 · Tự động chốt lớp (Auto-Completion) & Guard Sự cố `NEEDS_REVIEW`
+
+```mermaid
+sequenceDiagram
+    participant BW as Booking Worker
+    participant B as Booking DB
+    actor Staff as Nhân viên / Admin
+    BW->>B: Tìm lớp SCHEDULED đã quá ends_at + grace (15m) & finalization_status=PENDING
+    BW->>B: lock_members(sorted) -> lock_class
+    alt Có cờ has_attendance_incident=true HOẶC (có booking BOOKED nhưng 0 người ATTENDED)
+        BW->>B: Đặt finalization_status = NEEDS_REVIEW + review_reason (KHÔNG ghi NO_SHOW/strike)
+        BW->>B: Ghi booking.class.needs_review vào Outbox
+        Staff->>B: POST /api/classes/{id}/complete {waive_no_show_strikes: true|false, reason}
+        B->>B: Chốt COMPLETED/FINALIZED (STAFF); nếu waive=true thì 0 strike
+    else Có bằng chứng điểm danh bình thường
+        BW->>B: Chuyển BOOKED còn lại -> NO_SHOW (SYSTEM) + đánh giá strike/restriction
+        BW->>B: Chốt COMPLETED/FINALIZED (SYSTEM) + ghi Outbox thông báo
     end
 ```
 
-## 6. Màn hình tối thiểu
+### Sequence 6 · Smart Kiosk `ENTRY` / `EXIT` / `BIDIRECTIONAL` & An toàn thoát hiểm
 
-| Màn hình | Vai trò | Nội dung cần nghiệm thu |
-| --- | --- | --- |
-| Đăng ký và đăng nhập | Khách | Form, lỗi validation và điều hướng theo vai trò sau đăng nhập. |
-| Gói tập và hồ sơ | Member | Danh sách gói đang bán, giá snapshot khi đặt mua, trạng thái và hạn gói, hồ sơ và avatar nếu cấu hình Firebase hợp lệ. |
-| Checkout và lịch sử | Member | Nguồn thanh toán, trạng thái đang xác nhận, đã thanh toán hoặc thất bại, chỉ số tiền do backend cấp. |
-| Lịch lớp và lịch sử | Member | Giờ bắt đầu, người hướng dẫn, chỗ trống, đặt/hủy và thông báo không đủ điều kiện. |
-| Lịch lớp và check-in | Staff, Admin | Tạo/sửa/hủy lớp, tra cứu hội viên, xác nhận check-in và lỗi trùng. |
-| Quản lý và tổng quan | Admin | Quản lý hội viên/gói tập, số liệu lớp và đặt chỗ từ `GET /api/classes/stats`. |
+```mermaid
+sequenceDiagram
+    actor Member as Hội viên
+    participant K as Smart Kiosk (ENTRY / EXIT)
+    participant B as Booking API
+    participant M as Membership
+    Member->>K: Quét Dynamic QR RS256 (TTL 30s, jti duy nhất)
+    K->>B: POST /api/kiosk/gym/scan (device cookie + Idempotency-Key)
+    B->>B: Xác minh chữ ký RS256, aud=gymflow-kiosk-qr, purpose=GYM_ACCESS
+    alt Cổng access_mode = ENTRY
+        B->>M: Xác minh tài khoản/sid + quyền GYM_ACCESS
+        B->>B: lock_member -> nếu đã có phiên OPEN -> 409 ALREADY_CHECKED_IN (KHÔNG tự check-out)
+        B->>B: Nếu chưa có phiên OPEN -> tiêu thụ jti, tạo Attendance OPEN (source=KIOSK)
+        B-->>K: 200 CHECKED_IN
+    else Cổng access_mode = EXIT
+        Note over B: Không kiểm tra hết hạn gói tập để đảm bảo quyền rời phòng tập
+        B->>B: lock_member -> nếu không có phiên OPEN -> 409 NO_OPEN_SESSION (KHÔNG tự check-in)
+        B->>B: Nếu có phiên OPEN -> tiêu thụ jti, đóng phiên (source=KIOSK)
+        B-->>K: 200 CHECKED_OUT (nếu Membership 503 vẫn hiển thị hướng dẫn rời phòng an toàn & báo quầy)
+    end
+```
 
-Avatar hỗ trợ JPEG, PNG, WebP tối đa 5 MiB. Membership kiểm tra nội dung ảnh và quyền, tự sinh object key theo UUID hội viên và UUID ảnh. Sau khi ghi object mới, khóa hàng người dùng trước khi thay key trong DB. Xóa object cũ sau commit. Nếu cập nhật DB thất bại, dọn object mới chưa được gắn. UI đọc qua API xác thực. Firebase service account dùng ở Membership backend. Tham khảo phần khởi tạo Firebase Admin và gọi Storage từ FileSpace. [Firebase Storage Admin SDK](https://firebase.google.com/docs/storage/admin/start), [FileSpace](https://github.com/micrsh1608/Firebase_Storage)
+### Sequence 7 · Nâng cấp Add-on quyền lớp & Hàng đợi ngoại lệ `REQUIRES_REVIEW`
 
-## 7. Giả định để nhóm chốt
+```mermaid
+sequenceDiagram
+    actor Member as Hội viên (Gói Basic)
+    participant M as Membership API
+    participant P as Payment & RabbitMQ
+    participant MC as Membership Consumer
+    actor Admin as Quản trị viên
+    Member->>M: POST /api/subscriptions/class-upgrade (+50.000 VND)
+    M->>M: Xác minh có gói gym gốc ACTIVE (target) -> tạo Subscription add-on (upgrade_target_subscription_id=target.id)
+    M->>P: Tạo đơn thanh toán -> Hội viên thanh toán PAID -> Outbox -> RabbitMQ
+    P-->>MC: payment.succeeded
+    MC->>MC: Khóa member & kiểm tra target.ends_at > now
+    alt target vẫn còn hiệu lực (target.ends_at > now)
+        MC->>MC: Kích hoạt add-on: starts_at=now, ends_at=target.ends_at (KHÔNG dùng now+duration_days)
+        MC->>MC: fulfillment_status = FULFILLED (quota Standard 7d/3/waitlist)
+    else target đã hết hạn trước khi tiền về (target.ends_at <= now)
+        MC->>MC: Giữ payment_status = PAID, đặt fulfillment_status = REQUIRES_REVIEW (starts_at=NULL, ends_at=NULL)
+        MC->>MC: Tạo thông báo in-app/email minh bạch cho Member
+        Admin->>M: GET /api/subscriptions/review-queue -> POST /api/subscriptions/{id}/resolve-review {note, evidence_ref}
+        M->>M: Chuyển fulfillment_status = RESOLVED + ghi MembershipAuditLog
+    end
+```
 
-- Staff và Admin được seed cho demo, còn đăng ký công khai luôn tạo Member. Quyền quản lý gói tập thuộc Admin. Staff/Admin tra cứu hội viên và xem avatar hội viên qua API được cấp quyền để phục vụ vận hành.
-- Một ngày gói được tính theo khoảng 24 giờ. Ngày lịch địa phương áp dụng cho quy tắc dedupe check-in. Thẻ check-in gym và booking lớp lưu riêng để tránh suy ra một sự kiện từ sự kiện còn lại.
-- Vận hành chủ yếu trên một máy với Compose và dữ liệu demo. Merchant VNPay, quyền chỉnh IPN và Firebase bucket chưa được xác nhận tại workspace. Dùng Mock để chứng minh luồng core trong khi nghiệm thu Sandbox và Firebase phụ thuộc môi trường thực tế.
+---
+
+Xem thêm [Hợp đồng API và Sự kiện (v2.0.1)](03-hop-dong-api-su-kien.md), [Báo cáo kiểm thử và bảo vệ (v2.0.1)](04-kiem-thu-va-bao-ve.md), [Nhật ký Business Hardening G0–G5](gymflow-2-business-hardening-progress.md) và [Ghi chú phát hành v2.0.1](release-notes-v2.0.1.md).

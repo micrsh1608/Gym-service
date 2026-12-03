@@ -18,12 +18,27 @@ x-payment-environment: &payment-environment
   DATABASE_URL: postgresql+psycopg://gym_payment:${PAYMENT_DB_PASSWORD:?Run python scripts/setup_dev.py}@postgres:5432/gym_payment
   JWT_PUBLIC_KEY_FILE: /run/gymflow/keys/jwt-public.pem
   MEMBERSHIP_PAYMENT_TOKEN: ${MEMBERSHIP_PAYMENT_TOKEN:?Run python scripts/setup_dev.py}
+  PAYMENT_MEMBERSHIP_TOKEN: ${PAYMENT_MEMBERSHIP_TOKEN:-}
+  MEMBERSHIP_BASE_URL: http://membership:8000
   RABBITMQ_URL: amqp://gymflow:${RABBITMQ_PASSWORD:?Run python scripts/setup_dev.py}@rabbitmq:5672/
-  PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-MOCK}
+  PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-SEPAY}
+  PAYMENT_CASH_ENABLED: ${PAYMENT_CASH_ENABLED:-true}
+  PAYMENT_SEPAY_ENABLED: ${PAYMENT_SEPAY_ENABLED:-true}
+  PAYMENT_VNPAY_ENABLED: ${PAYMENT_VNPAY_ENABLED:-false}
+  PAYMENT_MOCK_ENABLED: ${PAYMENT_MOCK_ENABLED:-}
   APP_WEB_BASE_URL: ${APP_WEB_BASE_URL:-http://localhost:8080}
   VNPAY_TMN_CODE: ${VNPAY_TMN_CODE:-}
   VNPAY_HASH_SECRET: ${VNPAY_HASH_SECRET:-}
   VNPAY_RETURN_URL: ${VNPAY_RETURN_URL:-}
+  SEPAY_MODE: ${SEPAY_MODE:-test}
+  SEPAY_API_BASE_URL: ${SEPAY_API_BASE_URL:-https://userapi-sandbox.sepay.vn}
+  SEPAY_API_TOKEN: ${SEPAY_API_TOKEN:-}
+  SEPAY_PAYMENT_PREFIX: ${SEPAY_PAYMENT_PREFIX:-GF}
+  SEPAY_WEBHOOK_SECRET: ${SEPAY_WEBHOOK_SECRET:-}
+  SEPAY_BANK_CODE: ${SEPAY_BANK_CODE:-}
+  SEPAY_BANK_ACCOUNT: ${SEPAY_BANK_ACCOUNT:-}
+  SEPAY_ACCOUNT_HOLDER: ${SEPAY_ACCOUNT_HOLDER:-}
+  PAYMENT_RECONCILE_COOLDOWN_SECONDS: ${PAYMENT_RECONCILE_COOLDOWN_SECONDS:-10}
 
 services:
   postgres:
@@ -54,7 +69,7 @@ services:
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
       interval: 5s
       timeout: 5s
       retries: 16
@@ -70,10 +85,26 @@ services:
       JWT_PUBLIC_KEY_FILE: /run/gymflow/keys/jwt-public.pem
       JWT_PRIVATE_KEY_FILE: /run/gymflow/keys/jwt-private.pem
       MEMBERSHIP_PAYMENT_TOKEN: ${MEMBERSHIP_PAYMENT_TOKEN:?Run python scripts/setup_dev.py}
+      PAYMENT_MEMBERSHIP_TOKEN: ${PAYMENT_MEMBERSHIP_TOKEN:-}
       BOOKING_MEMBERSHIP_TOKEN: ${BOOKING_MEMBERSHIP_TOKEN:?Run python scripts/setup_dev.py}
       PAYMENT_BASE_URL: http://payment:8000
+      PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-}
+      PAYMENT_MOCK_ENABLED: ${PAYMENT_MOCK_ENABLED:-}
       DEMO_PASSWORD: ${DEMO_PASSWORD:-}
       FIREBASE_STORAGE_BUCKET: ${FIREBASE_STORAGE_BUCKET:-}
+      LOGIN_RATE_LIMIT_MAX_ATTEMPTS: ${LOGIN_RATE_LIMIT_MAX_ATTEMPTS:-5}
+      LOGIN_RATE_LIMIT_WINDOW_SECONDS: ${LOGIN_RATE_LIMIT_WINDOW_SECONDS:-900}
+      LOGIN_RATE_LIMIT_COOLDOWN_SECONDS: ${LOGIN_RATE_LIMIT_COOLDOWN_SECONDS:-900}
+      LOGIN_IP_RATE_LIMIT_MAX_ATTEMPTS: ${LOGIN_IP_RATE_LIMIT_MAX_ATTEMPTS:-25}
+      APP_WEB_BASE_URL: ${APP_WEB_BASE_URL:-http://localhost:8080}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-GymFlow}
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
     volumes:
       - ./.secrets/jwt-public.pem:/run/gymflow/keys/jwt-public.pem:ro
       - ./.secrets/jwt-private.pem:/run/gymflow/keys/jwt-private.pem:ro
@@ -95,6 +126,12 @@ services:
       JWT_PUBLIC_KEY_FILE: /run/gymflow/keys/jwt-public.pem
       BOOKING_MEMBERSHIP_TOKEN: ${BOOKING_MEMBERSHIP_TOKEN:?Run python scripts/setup_dev.py}
       MEMBERSHIP_BASE_URL: http://membership:8000
+      FIREBASE_STORAGE_BUCKET: ${BOOKING_FIREBASE_STORAGE_BUCKET:-}
+      STALE_SESSION_HOURS: ${STALE_SESSION_HOURS:-8}
+      LATE_CANCELLATION_HOURS: ${LATE_CANCELLATION_HOURS:-4}
+      WAITLIST_HOLD_TTL_MINUTES: ${WAITLIST_HOLD_TTL_MINUTES:-10}
+      CLASS_STANDBY_RELEASE_ENABLED: ${CLASS_STANDBY_RELEASE_ENABLED:-false}
+      APP_WEB_BASE_URL: ${APP_WEB_BASE_URL:-http://localhost:8080}
     volumes:
       - ./.secrets/jwt-public.pem:/run/gymflow/keys/jwt-public.pem:ro
 
@@ -120,14 +157,46 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://gym_membership:${MEMBERSHIP_DB_PASSWORD:?Run python scripts/setup_dev.py}@postgres:5432/gym_membership
       RABBITMQ_URL: amqp://gymflow:${RABBITMQ_PASSWORD:?Run python scripts/setup_dev.py}@rabbitmq:5672/
+      APP_WEB_BASE_URL: ${APP_WEB_BASE_URL:-http://localhost:8080}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-GymFlow}
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
     depends_on:
       membership:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
 
+  booking-waitlist-worker:
+    image: gymflow-booking
+    pull_policy: never
+    restart: unless-stopped
+    command: ["python", "-m", "app.waitlist_worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://gym_booking:${BOOKING_DB_PASSWORD:?Run python scripts/setup_dev.py}@postgres:5432/gym_booking
+      BOOKING_MEMBERSHIP_TOKEN: ${BOOKING_MEMBERSHIP_TOKEN:?Run python scripts/setup_dev.py}
+      MEMBERSHIP_BASE_URL: http://membership:8000
+      RABBITMQ_URL: amqp://gymflow:${RABBITMQ_PASSWORD:?Run python scripts/setup_dev.py}@rabbitmq:5672/
+      LATE_CANCELLATION_HOURS: ${LATE_CANCELLATION_HOURS:-4}
+      WAITLIST_HOLD_TTL_MINUTES: ${WAITLIST_HOLD_TTL_MINUTES:-10}
+      CLASS_STANDBY_RELEASE_ENABLED: ${CLASS_STANDBY_RELEASE_ENABLED:-false}
+    depends_on:
+      booking:
+        condition: service_healthy
+      membership:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
     image: gymflow-frontend
     restart: unless-stopped
     healthcheck:

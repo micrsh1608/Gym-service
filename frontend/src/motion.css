@@ -1,0 +1,99 @@
+/* The same focus and pending cues remain visible with or without motion. */
+:root {
+  --motion-fast: 140ms;
+  --motion-enter: 220ms;
+  --motion-ease: cubic-bezier(.22, .75, .25, 1);
+}
+
+.form-stack :is(input:not([type=checkbox]), select, textarea):focus {
+  border-color: #51805d;
+  box-shadow: 0 0 0 3px rgb(74 123 83 / 13%);
+}
+.club-auth .auth-field:focus-within > svg { color: #325e3f; }
+
+.button[aria-busy=true] {
+  cursor: progress;
+  opacity: .85;
+}
+.button[aria-busy=true]::before {
+  content: '';
+  width: 1em;
+  height: 1em;
+  flex: none;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+}
+
+.schedule-date-grid button { position: relative; }
+.schedule-date-grid button::after {
+  content: '';
+  position: absolute;
+  bottom: 3px;
+  width: 16px;
+  height: 3px;
+  left: calc(50% - 8px);
+  border-radius: 2px;
+  background: #315438;
+  transform: scaleX(0);
+}
+.schedule-date-grid button[aria-pressed=true]::after { transform: scaleX(1); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .button, .overview-hero-action, .menu-toggle, .password button,
+  .workspace-link, .activity-tabs a, .schedule-all-dates, .schedule-date-grid button {
+    transition: transform var(--motion-fast) var(--motion-ease),
+      background-color var(--motion-fast), color var(--motion-fast),
+      border-color var(--motion-fast), box-shadow var(--motion-fast);
+  }
+
+  :is(.button, .overview-hero-action, .workspace-link, .menu-toggle, .password button,
+      .activity-tabs a, .schedule-all-dates, .schedule-date-grid button):not(:disabled):active {
+    transform: scale(.98);
+    transition-duration: 65ms;
+  }
+  .schedule-date-grid button::after,
+  :is(.button, .overview-hero-action, .workspace-link) > svg {
+    transition: transform var(--motion-enter) var(--motion-ease);
+  }
+  .form-stack :is(input, select, textarea) {
+    transition: border-color var(--motion-fast), box-shadow var(--motion-fast);
+  }
+  .schedule-class-photo img { transition: transform 320ms var(--motion-ease); }
+
+  @media (hover: hover) and (pointer: fine) {
+    :is(.button.primary, .overview-hero-action):not(:disabled):hover:not(:active) {
+      transform: translateY(-1px);
+      box-shadow: 0 3px 9px #233e2720;
+    }
+    :is(.button, .overview-hero-action):not(:disabled):hover > :is(.lucide-arrow-right, .lucide-chevron-right),
+    .workspace-link:not(.active):hover > svg { transform: translateX(2px); }
+    .schedule-class-card:hover .schedule-class-photo img { transform: scale(1.035); }
+  }
+  .mobile-navigation {
+    transition: grid-template-rows var(--motion-enter) var(--motion-ease);
+  }
+
+  .auth-form-wrap, .page-heading, .overview-hero-content, .schedule-hero > div,
+  .form-panel, .schedule-card-grid, .plan-grid, .empty, .notice {
+    animation: gymflow-reveal var(--motion-enter) var(--motion-ease);
+  }
+  .notice-good .lucide-circle-check path, .schedule-status.booked .lucide-check path {
+    stroke-dasharray: 24;
+    animation: gymflow-check 280ms ease-out;
+  }
+  .button[aria-busy=true]::before { animation: spin 750ms linear infinite; }
+}
+
+@keyframes gymflow-reveal {
+  from { opacity: .35; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes gymflow-check {
+  from { stroke-dashoffset: 24; }
+  to { stroke-dashoffset: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .schedule-all-dates, .schedule-date-grid button { transition: none; }
+}
