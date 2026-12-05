@@ -154,12 +154,51 @@ def create_notification(
 
 
 def ingest_booking_event(sessions: sessionmaker, envelope: dict[str, Any]) -> str:
-    """Translate a Booking RabbitMQ event envelope into a deduplicated member notification."""
+    """Translate a Booking RabbitMQ event envelope into a deduplicated notification."""
     event_type = str(envelope.get("event_type", "")).strip()
     dedup_key = str(envelope.get("dedup_key") or envelope.get("event_id") or "").strip()
     data = envelope.get("data")
     if not event_type or not dedup_key or not isinstance(data, dict):
         return "ignored"
+
+    if event_type == "booking.class.needs_review":
+        cls_id = str(data.get("class_id") or "").strip()
+        cls_name = str(data.get("class_name") or "Lớp nhóm")
+        starts_txt = _fmt_vn(data.get("starts_at") or data.get("class_starts_at"))
+        reason_code = str(data.get("review_reason") or "NO_ATTENDANCE_EVIDENCE")
+        reason_label = (
+            "có báo cáo sự cố điểm danh"
+            if reason_code == "INCIDENT_REPORTED"
+            else "chưa có lượt điểm danh nào (hệ thống không tự phạt vắng mặt)"
+        )
+        pending_count = int(data.get("pending_count") or 0)
+        route = f"/classes/{cls_id}/roster" if cls_id else "/classes"
+        title = f"Lớp cần rà soát chốt buổi: {cls_name}"
+        body = (
+            f"Lớp {cls_name} ({starts_txt}) đã kết thúc và chuyển sang hàng đợi rà soát vì {reason_label}. "
+            f"Còn {pending_count} lượt đặt chưa chốt — vui lòng kiểm tra và hoàn tất lớp thủ công."
+        )
+        created_any = False
+        with sessions.begin() as database:
+            operator_ids = list(
+                database.scalars(
+                    select(User.id).where(User.role.in_(("ADMIN", "STAFF")), User.is_active.is_(True))
+                ).all()
+            )
+            for operator_id in operator_ids:
+                _, created = create_notification(
+                    database,
+                    member_id=operator_id,
+                    notification_type=event_type,
+                    title=title,
+                    body=body,
+                    dedup_key=f"evt:{dedup_key}:{operator_id}",
+                    action_route=route,
+                    enqueue_email=False,
+                )
+                created_any = created_any or created
+        return "created" if created_any else "duplicate"
+
     raw_member = data.get("member_id")
     if not raw_member:
         return "ignored"

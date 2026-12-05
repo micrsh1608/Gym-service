@@ -1,8 +1,8 @@
-import { ArrowLeft, ArrowRight, Dumbbell, Plus, Search } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CalendarDays, Dumbbell, Plus, Search } from 'lucide-react';
 import { useCallback, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api, errorText, type Page, type Trainer } from './api';
-import { Busy, Empty, Heading, Notice, Pagination, useRequest } from './components';
+import { api, errorText, formatDate, formatTime, type GymClass, type Page, type Trainer } from './api';
+import { Busy, Empty, Heading, Notice, Pagination, Status, useRequest } from './components';
 import { AvatarEditor } from './people';
 import { useSession } from './session';
 
@@ -86,24 +86,67 @@ export function TrainerDetailPage() {
   const { user, access_token: token } = session!;
   const [editing, setEditing] = useState(false);
   const [notice, setNotice] = useState('');
+  const [fromIso] = useState(() => new Date().toISOString());
   const endpoint = `/api/trainers/${id}`;
   const load = useCallback(() => api<Trainer>(endpoint, {}, token), [endpoint, token]);
+  const loadClasses = useCallback(
+    () => api<Page<GymClass>>(
+      `/api/classes?${new URLSearchParams({ trainer_id: String(id), from: fromIso, limit: '10' })}`,
+      {},
+      token,
+    ),
+    [fromIso, id, token],
+  );
   const { data, error, reload } = useRequest(load);
+  const classes = useRequest(loadClasses);
   const admin = user.role === 'ADMIN';
+  const isStaff = user.role === 'ADMIN' || user.role === 'STAFF';
   return <><Link className="back-link" to="/trainers"><ArrowLeft size={17} aria-hidden="true" /> Huấn luyện viên</Link>
     <Heading title={data?.full_name ?? 'Hồ sơ huấn luyện viên'} subtitle={data?.trainer_code} actions={data && admin && <button className="button secondary" onClick={() => { setEditing(true); setNotice(''); }}>Chỉnh sửa</button>} />
     {notice && <Notice message={notice} good />}
     {error && <Notice message={error} />}
     {!data && !error && <Busy />}
-    {editing && data && <TrainerForm key={data.id} current={data} onClose={() => setEditing(false)} onSave={() => { setEditing(false); setNotice('Đã cập nhật huấn luyện viên.'); reload(); }} />}
-    {data && <div className="profile-grid profile-workspace">
-      <section className="panel profile-panel operations-card"><h2>Hồ sơ chuyên môn</h2>
-        <dl className="details"><div><dt>Chuyên môn</dt><dd>{data.specialization}</dd></div>
-          {data.phone && <div><dt>Số điện thoại</dt><dd>{data.phone}</dd></div>}
-          <div><dt>Trạng thái</dt><dd>{data.is_active ? 'Đang hoạt động' : 'Ngừng hoạt động'}</dd></div></dl>
-        {data.bio && <p className="muted">{data.bio}</p>}
+    {editing && data && <TrainerForm key={data.id} current={data} onClose={() => setEditing(false)} onSave={() => { setEditing(false); setNotice('Đã cập nhật huấn luyện viên.'); reload(); classes.reload(); }} />}
+    {data && <>
+      <div className="profile-grid profile-workspace">
+        <section className="panel profile-panel operations-card"><h2>Hồ sơ chuyên môn</h2>
+          <dl className="details"><div><dt>Chuyên môn</dt><dd>{data.specialization}</dd></div>
+            {data.phone && <div><dt>Số điện thoại</dt><dd>{data.phone}</dd></div>}
+            <div><dt>Trạng thái</dt><dd>{data.is_active ? 'Đang hoạt động' : 'Ngừng hoạt động'}</dd></div></dl>
+          {data.bio && <p className="muted">{data.bio}</p>}
+        </section>
+        <AvatarEditor avatarUrl={data.avatar_url} endpoint={`${endpoint}/avatar`} onChange={admin ? reload : undefined} />
+      </div>
+      <section className="panel operations-card" aria-labelledby="trainer-classes-title" style={{ marginTop: '1rem' }}>
+        <div className="schedule-results-heading">
+          <h2 id="trainer-classes-title"><CalendarDays size={18} aria-hidden="true" style={{ verticalAlign: 'text-bottom', marginRight: '0.4rem' }} />Lịch lớp sắp phụ trách</h2>
+          <Link className="text-link" to="/classes">Mở toàn bộ lịch lớp</Link>
+        </div>
+        {classes.error && <Notice message={classes.error} />}
+        {!classes.data && !classes.error && <Busy />}
+        {classes.data && (classes.data.items.length ? (
+          <ul className="operations-list">
+            {classes.data.items.map(item => (
+              <li key={item.id}>
+                <div>
+                  <strong>{item.name}</strong>
+                  <small style={{ display: 'block' }}>
+                    {formatDate(item.starts_at)} · {formatTime(item.starts_at)} – {formatTime(item.ends_at)}
+                    {item.room_name ? ` · ${item.room_name}` : ''}
+                  </small>
+                  <small className="muted">Đã đặt {item.booked_count}/{item.capacity} chỗ</small>
+                </div>
+                <div className="roster-actions">
+                  <Status status={item.status} />
+                  {isStaff && (
+                    <Link className="text-link" to={`/classes/${item.id}/roster`}>Danh sách lớp</Link>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : <Empty>Huấn luyện viên chưa có lịch lớp nào sắp tới.</Empty>)}
       </section>
-      <AvatarEditor avatarUrl={data.avatar_url} endpoint={`${endpoint}/avatar`} onChange={admin ? reload : undefined} />
-    </div>}
+    </>}
   </>;
 }

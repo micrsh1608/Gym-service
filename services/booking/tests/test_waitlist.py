@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.database import Base, session
 from app.main import app
-from app.models import Booking, BookingHold, BookingOutboxEvent, BookingRestriction, BookingStrike, ClassWaitlistEntry, GymClass
+from app.models import Booking, BookingAuditLog, BookingHold, BookingOutboxEvent, BookingRestriction, BookingStrike, ClassWaitlistEntry, GymClass
 from app.waitlist_worker import run_once as waitlist_worker_run_once, run_sweep as booking_worker_run_sweep
 from test_booking import isolated_postgresql
 from test_operations import Entitlement, LiveActorContract
@@ -562,6 +562,12 @@ class SmartBookingWaitlistStrikeTests(LiveActorContract):
         self.assertEqual((m_rev["completed"], m_rev["needs_review"]), (0, 1))
         cls_rev = self.client.get(f"/api/classes/{c_no_ev['id']}", headers=self.staff).json()
         self.assertEqual((cls_rev["status"], cls_rev["finalization_status"], cls_rev["review_reason"]), ("SCHEDULED", "NEEDS_REVIEW", "NO_ATTENDANCE_EVIDENCE"))
+        with Session(self.engine) as db:
+            review_evts = db.scalars(
+                select(BookingOutboxEvent).where(BookingOutboxEvent.event_type == "booking.class.needs_review")
+            ).all()
+            self.assertGreaterEqual(len(review_evts), 1)
+            self.assertEqual(review_evts[-1].payload["data"]["review_reason"], "NO_ATTENDANCE_EVIDENCE")
         # Zero new strikes!
         self.assertEqual(self.client.get("/api/bookings/me/strikes", headers=m_noshow).json()["active_count"], 1)
 
@@ -695,6 +701,127 @@ class SmartBookingWaitlistStrikeTests(LiveActorContract):
                 select(BookingOutboxEvent).where(BookingOutboxEvent.event_type == "booking.class.reminder")
             ).all()
             self.assertEqual(len(rems), 1)
+
+    def test_admin_member_strikes_lookup_and_direct_strike_reversal_revokes_restriction(self) -> None:
+        """Admin/Staff can inspect GET /api/members/{id}/strikes and Admin can directly reverse any strike (including LATE_CANCELLATION)."""
+        m_id, m_hdr = self.make_member()
+        base = datetime.now(UTC).replace(microsecond=0) + timedelta(minutes=30)
+        classes = []
+        for i in range(3):
+            start = base + timedelta(minutes=i * 35)
+            end = start + timedelta(minutes=30)
+            res = self.client.post("/api/classes", headers=self.staff, json={
+                "name": f"LateCancel {i}",
+                "trainer_id": self.trainer_id,
+                "room_id": self.room_id,
+                "starts_at": start.isoformat(),
+                "ends_at": end.isoformat(),
+                "capacity": 3,
+            })
+            self.assertEqual(res.status_code, 201, res.text)
+            c = res.json()
+            classes.append(c)
+            self.assertEqual(self.client.post(f"/api/classes/{c['id']}/book", headers=m_hdr).status_code, 201)
+            self.assertEqual(self.client.delete(f"/api/classes/{c['id']}/book", headers=m_hdr).status_code, 204)
+
+        # RBAC: Member cannot read /api/members/{id}/strikes; Staff and Admin can.
+        self.assertEqual(self.client.get(f"/api/members/{m_id}/strikes", headers=m_hdr).status_code, 403)
+        staff_view = self.client.get(f"/api/members/{m_id}/strikes", headers=self.staff)
+        self.assertEqual(staff_view.status_code, 200, staff_view.text)
+        admin_view = self.client.get(f"/api/members/{m_id}/strikes", headers=self.admin)
+        self.assertEqual(admin_view.status_code, 200, admin_view.text)
+        payload = admin_view.json()
+        self.assertTrue(payload["is_restricted"])
+        self.assertEqual(payload["active_count"], 3)
+        target_strike_id = payload["items"][0]["id"]
+
+        # RBAC: Member and Staff cannot reverse a strike; only Admin can.
+        self.assertEqual(
+            self.client.post(
+                f"/api/bookings/strikes/{target_strike_id}/reverse",
+                headers=m_hdr,
+                json={"reason": "Member tự gỡ"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/bookings/strikes/{target_strike_id}/reverse",
+                headers=self.staff,
+                json={"reason": "Staff không đủ quyền"},
+            ).status_code,
+            403,
+        )
+
+        # Admin directly reverses the LATE_CANCELLATION strike -> revokes 7-day restriction & unlocks booking!
+        rev = self.client.post(
+            f"/api/bookings/strikes/{target_strike_id}/reverse",
+            headers=self.admin,
+            json={"reason": "Hội viên báo lỗi hệ thống không hủy sớm được"},
+        )
+        self.assertEqual(rev.status_code, 200, rev.text)
+        rev_data = rev.json()
+        self.assertFalse(rev_data["strike"]["is_active"])
+        self.assertIsNotNone(rev_data["strike"]["reversed_at"])
+        self.assertIsNotNone(rev_data["revoked_restriction"])
+        self.assertEqual(rev_data["revoked_restriction"]["status"], "REVOKED")
+
+        # Repeat reversal returns 409 STRIKE_ALREADY_REVERSED.
+        dup_rev = self.client.post(
+            f"/api/bookings/strikes/{target_strike_id}/reverse",
+            headers=self.admin,
+            json={"reason": "Gỡ lại lần 2"},
+        )
+        self.assertEqual(dup_rev.status_code, 409)
+        self.assertEqual(dup_rev.json()["error"]["code"], "STRIKE_ALREADY_REVERSED")
+
+        # Member is unlocked and audit log recorded BOOKING_STRIKE_REVERSED.
+        after = self.client.get(f"/api/members/{m_id}/strikes", headers=self.admin).json()
+        self.assertFalse(after["is_restricted"])
+        self.assertEqual(after["active_count"], 2)
+        c_next = self.create_class(starts_in=timedelta(days=2), capacity=2, name="Unlocked After Reverse")
+        self.assertEqual(self.client.post(f"/api/classes/{c_next['id']}/book", headers=m_hdr).status_code, 201)
+        with Session(self.engine) as db:
+            audit_actions = set(db.scalars(select(BookingAuditLog.action)).all())
+            self.assertIn("BOOKING_STRIKE_REVERSED", audit_actions)
+            self.assertIn("BOOKING_RESTRICTION_REVOKED", audit_actions)
+
+    def test_trainer_audit_name_sync_and_class_trainer_filter(self) -> None:
+        """Trainer create/update writes audit logs, syncs future class instructor names, and GET /api/classes filters by trainer_id."""
+        t1_res = self.client.post("/api/trainers", headers=self.admin, json={
+            "full_name": "HLV Minh Anh",
+            "specialization": "Strength & Conditioning",
+            "phone": "0901234567",
+        })
+        self.assertEqual(t1_res.status_code, 201, t1_res.text)
+        t1_id = t1_res.json()["id"]
+        t2_id = self.create_trainer()
+        r2_id = self.create_room()
+
+        c1 = self.create_class(starts_in=timedelta(days=1), capacity=5, name="Strength T1", trainer_id=t1_id)
+        self.create_class(starts_in=timedelta(days=1, hours=2), capacity=5, name="Cardio T2", trainer_id=t2_id, room_id=r2_id)
+
+        filtered = self.client.get(f"/api/classes?trainer_id={t1_id}", headers=self.staff)
+        self.assertEqual(filtered.status_code, 200, filtered.text)
+        self.assertEqual([item["id"] for item in filtered.json()["items"]], [c1["id"]])
+
+        # Rename trainer -> updates GymClass.instructor for scheduled future class & writes TRAINER_UPDATED audit log.
+        upd = self.client.patch(f"/api/trainers/{t1_id}", headers=self.admin, json={"full_name": "HLV Minh Anh Pro"})
+        self.assertEqual(upd.status_code, 200, upd.text)
+        c1_after = self.client.get(f"/api/classes/{c1['id']}", headers=self.staff).json()
+        self.assertEqual(c1_after["instructor"], "HLV Minh Anh Pro")
+
+        with Session(self.engine) as db:
+            actions = list(
+                db.scalars(
+                    select(BookingAuditLog.action).where(
+                        BookingAuditLog.resource_type == "TRAINER",
+                        BookingAuditLog.resource_id == t1_id,
+                    )
+                ).all()
+            )
+            self.assertIn("TRAINER_CREATED", actions)
+            self.assertIn("TRAINER_UPDATED", actions)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ from app.models import Notification, NotificationDelivery, Subscription, User, u
 from app.notifications import deliver_pending_emails, ingest_booking_event, sweep_expiry_reminders
 from app.policies import CURRENT_POLICY_VERSION
 from app.seed import demo_id
-from test_membership import MEMBER, NEW_MEMBER, auth, context, error_code, jwt_files  # noqa: F401
+from test_membership import ADMIN, MEMBER, NEW_MEMBER, STAFF, auth, context, error_code, jwt_files  # noqa: F401
 
 
 class FakeSender:
@@ -199,3 +199,40 @@ def test_policy_document_and_versioned_consent_flow(context):
         },
     )
     assert reg.status_code == 201, reg.text
+
+
+def test_booking_class_needs_review_notifies_staff_and_admin_only(context):
+    client, application = context
+    admin_headers = auth(client, ADMIN)
+    staff_headers = auth(client, STAFF)
+    member_headers = auth(client, MEMBER)
+
+    class_id = str(uuid4())
+    envelope = {
+        "event_id": str(uuid4()),
+        "event_type": "booking.class.needs_review",
+        "schema_version": 1,
+        "dedup_key": f"class:{class_id}:v1:review:NO_ATTENDANCE_EVIDENCE",
+        "occurred_at": utc_now().isoformat(),
+        "correlation_id": str(uuid4()),
+        "data": {
+            "class_id": class_id,
+            "class_name": "HIIT Buổi Tối",
+            "starts_at": (utc_now() - timedelta(hours=1)).isoformat(),
+            "ends_at": utc_now().isoformat(),
+            "review_reason": "NO_ATTENDANCE_EVIDENCE",
+            "pending_count": 3,
+            "attended_count": 0,
+        },
+    }
+    assert ingest_booking_event(application.state.sessions, envelope) == "created"
+    assert ingest_booking_event(application.state.sessions, envelope) == "duplicate"
+
+    admin_inbox = client.get("/api/notifications/me", headers=admin_headers).json()
+    staff_inbox = client.get("/api/notifications/me", headers=staff_headers).json()
+    member_inbox = client.get("/api/notifications/me", headers=member_headers).json()
+    assert admin_inbox["total"] == 1
+    assert admin_inbox["items"][0]["notification_type"] == "booking.class.needs_review"
+    assert admin_inbox["items"][0]["action_route"] == f"/classes/{class_id}/roster"
+    assert staff_inbox["total"] == 1
+    assert member_inbox["total"] == 0

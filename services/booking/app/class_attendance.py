@@ -11,6 +11,7 @@ from .audit import record_audit
 from .classes import booked_count, class_unavailable, class_view, lock_class
 from .errors import ApiError, missing_resource
 from .models import Booking, BookingHold, ClassWaitlistEntry, GymClass, TrainingRoom
+from .outbox import enqueue_booking_event
 from .query import Database
 from .schemas import (
     AttendanceCorrectionRequest,
@@ -134,6 +135,22 @@ def finalize_class_completion(
                     if gym_class.finalization_status != "NEEDS_REVIEW" or gym_class.review_reason != review_reason:
                         gym_class.finalization_status = "NEEDS_REVIEW"
                         gym_class.review_reason = review_reason
+                        enqueue_booking_event(
+                            db,
+                            event_type="booking.class.needs_review",
+                            dedup_key=f"class:{gym_class.id}:v{gym_class.schedule_version}:review:{review_reason}",
+                            correlation_id=correlation_id,
+                            occurred_at=completed_at,
+                            data={
+                                "class_id": str(gym_class.id),
+                                "class_name": gym_class.name,
+                                "starts_at": gym_class.starts_at.isoformat(),
+                                "ends_at": gym_class.ends_at.isoformat(),
+                                "review_reason": review_reason,
+                                "pending_count": len(pending_bookings),
+                                "attended_count": attended_count,
+                            },
+                        )
                         record_audit(
                             db,
                             actor_id=None,
@@ -343,6 +360,30 @@ def report_class_incident(
         if now >= gym_class.ends_at:
             gym_class.finalization_status = "NEEDS_REVIEW"
             gym_class.review_reason = "INCIDENT_REPORTED"
+            pending_count = (
+                db.scalar(
+                    select(func.count(Booking.id)).where(
+                        Booking.class_id == class_id,
+                        Booking.status == "BOOKED",
+                    )
+                )
+                or 0
+            )
+            enqueue_booking_event(
+                db,
+                event_type="booking.class.needs_review",
+                dedup_key=f"class:{gym_class.id}:v{gym_class.schedule_version}:review:INCIDENT_REPORTED",
+                correlation_id=request.state.correlation_id,
+                occurred_at=now,
+                data={
+                    "class_id": str(gym_class.id),
+                    "class_name": gym_class.name,
+                    "starts_at": gym_class.starts_at.isoformat(),
+                    "ends_at": gym_class.ends_at.isoformat(),
+                    "review_reason": "INCIDENT_REPORTED",
+                    "pending_count": pending_count,
+                },
+            )
         record_audit(
             db,
             actor_id=actor.id,

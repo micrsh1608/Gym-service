@@ -194,12 +194,15 @@ def list_classes(
     limit: Limit = 20,
     offset: Offset = 0,
     status: ClassStatus = "SCHEDULED",
+    trainer_id: UUID | None = None,
     authorization: str | None = Header(default=None),
 ) -> Page[ClassView]:
     actor = optional_actor(request, authorization) if authorization is not None else None
     if status != "SCHEDULED":
         require_role(actor, "STAFF", "ADMIN")
     conditions = class_conditions(time_range, status)
+    if trainer_id is not None:
+        conditions.append(GymClass.trainer_id == trainer_id)
     now = db_now(db)
     rows = db.execute(
         select(GymClass, active_count_query, active_hold_query, waitlist_count_query, room_name_query)

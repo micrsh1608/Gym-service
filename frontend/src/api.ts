@@ -441,6 +441,7 @@ const errors: Record<string, string> = {
   GYM_SESSION_CLOCK_CONFLICT: 'Thời gian check-out không hợp lệ. Vui lòng thử lại.',
   BOOKING_NOT_MARKABLE: 'Không thể điểm danh lượt đặt đã hủy hoặc đã chốt.',
   BOOKING_NOT_CORRECTABLE: 'Chỉ có thể điều chỉnh giữa Có mặt và Vắng cho lượt đặt đã chốt.',
+  STRIKE_ALREADY_REVERSED: 'Điểm vi phạm này đã được gỡ trước đó.',
   BOOKING_RESTRICTED: 'Tài khoản đang bị tạm hạn chế đặt lớp 7 ngày do đạt 3 lần vi phạm trong 30 ngày.',
   BOOKING_ADVANCE_LIMIT: 'Lớp nằm ngoài cửa sổ đặt trước của gói hiện tại.',
   FUTURE_BOOKING_LIMIT: 'Bạn đã đạt giới hạn số suất lớp tương lai đồng thời của gói hiện tại.',

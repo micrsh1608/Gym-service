@@ -5,13 +5,13 @@ import os
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .attendance import lock_member
 from .audit import record_audit
-from .errors import ApiError
+from .errors import ApiError, missing_resource
 from .models import (
     Booking,
     BookingHold,
@@ -23,8 +23,14 @@ from .models import (
 )
 from .outbox import enqueue_booking_event
 from .query import Database
-from .schemas import BookingRestrictionView, BookingStrikeView, MemberStrikesView
-from .security import Member
+from .schemas import (
+    BookingRestrictionView,
+    BookingStrikeView,
+    MemberStrikesView,
+    StrikeReverseRequest,
+    StrikeReverseView,
+)
+from .security import Admin, Member, Staff
 
 
 STRIKE_WINDOW_DAYS = 30
@@ -35,6 +41,7 @@ DEFAULT_LATE_CANCELLATION_HOURS = 4
 StrikeType = Literal["LATE_CANCELLATION", "NO_SHOW"]
 
 router = APIRouter(prefix="/api/bookings", tags=["Booking strikes"])
+member_strikes_router = APIRouter(prefix="/api/members", tags=["Booking strikes"])
 
 
 def late_cancellation_hours() -> int:
@@ -507,21 +514,20 @@ def sync_strike_on_attendance_correction(
         )
 
 
-@router.get("/me/strikes")
-def my_strikes(db: Database, actor: Member) -> MemberStrikesView:
+def _build_member_strikes_view(db: Session, member_id: UUID) -> MemberStrikesView:
     now = db_now(db)
     rows = db.execute(
         select(BookingStrike, Booking.class_id, GymClass.name, GymClass.starts_at)
         .join(Booking, Booking.id == BookingStrike.booking_id)
         .join(GymClass, GymClass.id == Booking.class_id)
-        .where(BookingStrike.member_id == actor.id)
+        .where(BookingStrike.member_id == member_id)
         .order_by(BookingStrike.occurred_at.desc(), BookingStrike.id)
     ).all()
 
     restrictions = list(
         db.scalars(
             select(BookingRestriction)
-            .where(BookingRestriction.member_id == actor.id)
+            .where(BookingRestriction.member_id == member_id)
             .order_by(BookingRestriction.starts_at.desc(), BookingRestriction.id.desc())
         )
     )
@@ -599,3 +605,121 @@ def my_strikes(db: Database, actor: Member) -> MemberStrikesView:
         restriction_history=restriction_views,
         items=items,
     )
+
+
+@router.get("/me/strikes")
+def my_strikes(db: Database, actor: Member) -> MemberStrikesView:
+    return _build_member_strikes_view(db, actor.id)
+
+
+@member_strikes_router.get("/{member_id}/strikes")
+def member_strikes(member_id: UUID, db: Database, _actor: Staff) -> MemberStrikesView:
+    return _build_member_strikes_view(db, member_id)
+
+
+@router.post("/strikes/{strike_id}/reverse")
+def reverse_strike_by_id(
+    strike_id: UUID,
+    body: StrikeReverseRequest,
+    db: Database,
+    actor: Admin,
+    request: Request,
+) -> StrikeReverseView:
+    with db.begin():
+        target = db.execute(
+            select(BookingStrike.member_id, BookingStrike.booking_id, BookingStrike.strike_type).where(
+                BookingStrike.id == strike_id
+            )
+        ).one_or_none()
+    if target is None:
+        raise missing_resource()
+    target_member_id, target_booking_id, target_strike_type = target
+
+    with db.begin():
+        # Consistent global lock order: member lock before any strike/restriction row lock.
+        lock_member(db, target_member_id)
+        strike_row = db.scalar(select(BookingStrike).where(BookingStrike.id == strike_id).with_for_update())
+        if strike_row is None:
+            raise missing_resource()
+        if not strike_row.is_active:
+            raise ApiError(409, "STRIKE_ALREADY_REVERSED", "Điểm vi phạm này đã được gỡ trước đó.")
+
+        now = db_now(db)
+        before_state = {
+            "is_active": strike_row.is_active,
+            "strike_type": strike_row.strike_type,
+            "member_id": str(strike_row.member_id),
+            "booking_id": str(strike_row.booking_id),
+        }
+        updated_strike, revoked = reverse_strike(
+            db,
+            booking_id=target_booking_id,
+            strike_type=target_strike_type,
+            reversed_by=actor.id,
+            reason=body.reason,
+            now=now,
+            correlation_id=request.state.correlation_id,
+        )
+        assert updated_strike is not None
+        record_audit(
+            db,
+            actor_id=actor.id,
+            actor_role=actor.role,
+            action="BOOKING_STRIKE_REVERSED",
+            resource_type="BOOKING_STRIKE",
+            resource_id=updated_strike.id,
+            correlation_id=request.state.correlation_id,
+            reason=body.reason,
+            before_state=before_state,
+            after_state={
+                "is_active": updated_strike.is_active,
+                "reversed_at": updated_strike.reversed_at.isoformat() if updated_strike.reversed_at else None,
+                "revoked_restriction_id": str(revoked.id) if revoked is not None else None,
+            },
+        )
+        class_info = db.execute(
+            select(Booking.class_id, GymClass.name, GymClass.starts_at)
+            .join(GymClass, GymClass.id == Booking.class_id)
+            .where(Booking.id == updated_strike.booking_id)
+        ).one()
+        revoked_strike_ids: list[UUID] = []
+        if revoked is not None:
+            revoked_strike_ids = list(
+                db.scalars(
+                    select(BookingRestrictionStrike.strike_id).where(
+                        BookingRestrictionStrike.restriction_id == revoked.id
+                    )
+                ).all()
+            )
+        strike_view = BookingStrikeView(
+            id=updated_strike.id,
+            booking_id=updated_strike.booking_id,
+            class_id=class_info[0],
+            class_name=class_info[1],
+            class_starts_at=class_info[2],
+            strike_type=updated_strike.strike_type,
+            occurred_at=updated_strike.occurred_at,
+            expires_at=updated_strike.expires_at,
+            is_active=updated_strike.is_active,
+            is_currently_active=False,
+            is_consumed=False,
+            consumed_by_restriction_id=None,
+            reversed_at=updated_strike.reversed_at,
+            reversal_reason=updated_strike.reversal_reason,
+        )
+        revoked_view = (
+            BookingRestrictionView(
+                id=revoked.id,
+                starts_at=revoked.starts_at,
+                ends_at=revoked.ends_at,
+                status=revoked.status,
+                reason=revoked.reason,
+                trigger_strike_id=revoked.trigger_strike_id,
+                revoked_at=revoked.revoked_at,
+                reversal_reason=revoked.reversal_reason,
+                strike_ids=revoked_strike_ids,
+            )
+            if revoked is not None
+            else None
+        )
+    return StrikeReverseView(strike=strike_view, revoked_restriction=revoked_view)

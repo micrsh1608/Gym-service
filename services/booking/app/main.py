@@ -31,6 +31,7 @@ from .strikes import (
     db_now,
     get_active_restriction,
     late_cancellation_hours,
+    member_strikes_router,
     router as strikes_router,
 )
 from .trainer_avatar import router as trainer_avatar_router
@@ -49,6 +50,7 @@ app = FastAPI(title="GymFlow Booking & Attendance", version="2.0.0", lifespan=li
 app.include_router(classes_router)
 app.include_router(waitlist_router)
 app.include_router(strikes_router)
+app.include_router(member_strikes_router)
 app.include_router(class_attendance_router)
 app.include_router(attendance_router)
 app.include_router(kiosk_router)

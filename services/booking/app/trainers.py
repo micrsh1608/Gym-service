@@ -1,10 +1,11 @@
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Query
-from sqlalchemy import or_, select
+from fastapi import APIRouter, Query, Request
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
+from .audit import record_audit
 from .errors import ApiError, missing_resource
 from .models import GymClass, Trainer
 from .query import Database, Limit, Offset, total_rows
@@ -73,27 +74,70 @@ def get_trainer(trainer_id: UUID, db: Database, actor: Authenticated) -> Trainer
     return trainer_view(trainer, actor)
 
 
+def trainer_audit_state(trainer: Trainer) -> dict[str, object]:
+    return {
+        "trainer_code": trainer.trainer_code,
+        "full_name": trainer.full_name,
+        "specialization": trainer.specialization,
+        "phone": trainer.phone,
+        "is_active": trainer.is_active,
+    }
+
+
 @router.post("", status_code=201)
-def create_trainer(body: TrainerCreate, db: Database, actor: Admin) -> TrainerView:
+def create_trainer(body: TrainerCreate, db: Database, actor: Admin, request: Request) -> TrainerView:
     identifier = uuid4()
     trainer = Trainer(id=identifier, trainer_code=f"TR{identifier.hex[:18].upper()}", **body.model_dump())
     with db.begin():
         db.add(trainer)
         db.flush()
+        record_audit(
+            db,
+            actor_id=actor.id,
+            actor_role=actor.role,
+            action="TRAINER_CREATED",
+            resource_type="TRAINER",
+            resource_id=trainer.id,
+            correlation_id=request.state.correlation_id,
+            after_state=trainer_audit_state(trainer),
+        )
     return trainer_view(trainer, actor)
 
 
 @router.patch("/{trainer_id}")
-def update_trainer(trainer_id: UUID, body: TrainerUpdate, db: Database, actor: Admin) -> TrainerView:
+def update_trainer(trainer_id: UUID, body: TrainerUpdate, db: Database, actor: Admin, request: Request) -> TrainerView:
     changes = body.model_dump(exclude_unset=True)
     with db.begin():
         trainer = lock_trainers(db, trainer_id)[trainer_id]
+        before = trainer_audit_state(trainer)
+        now = now_utc()
         if trainer.is_active and changes.get("is_active") is False:
             assigned = db.scalar(select(GymClass.id).where(
-                GymClass.trainer_id == trainer_id, GymClass.status == "SCHEDULED", GymClass.ends_at > now_utc(),
+                GymClass.trainer_id == trainer_id, GymClass.status == "SCHEDULED", GymClass.ends_at > now,
             ).limit(1))
             if assigned is not None:
                 raise ApiError(409, "TRAINER_HAS_FUTURE_CLASSES", "Hãy đổi huấn luyện viên hoặc hủy các lớp sắp tới trước.")
         for field, value in changes.items():
             setattr(trainer, field, value)
+        if "full_name" in changes and trainer.full_name != before["full_name"]:
+            db.execute(
+                update(GymClass)
+                .where(
+                    GymClass.trainer_id == trainer_id,
+                    GymClass.status == "SCHEDULED",
+                    GymClass.ends_at > now,
+                )
+                .values(instructor=trainer.full_name)
+            )
+        record_audit(
+            db,
+            actor_id=actor.id,
+            actor_role=actor.role,
+            action="TRAINER_UPDATED",
+            resource_type="TRAINER",
+            resource_id=trainer.id,
+            correlation_id=request.state.correlation_id,
+            before_state=before,
+            after_state=trainer_audit_state(trainer),
+        )
     return trainer_view(trainer, actor)

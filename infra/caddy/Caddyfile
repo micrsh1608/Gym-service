@@ -34,6 +34,12 @@
 		respond 404
 	}
 
+	# Route Booking's per-member strikes lookup before the broad /api/members/* Membership matcher.
+	@booking_member_strikes path_regexp ^/api/members/[^/]+/strikes$
+	handle @booking_member_strikes {
+		reverse_proxy booking:8000
+	}
+
 	@membership path /api/auth/* /api/profile/* /api/members /api/members/* /api/staff /api/staff/* /api/plans /api/plans/* /api/subscriptions/* /api/notifications /api/notifications/* /api/policies /api/policies/* /api/audit/membership
 	handle @membership {
 		reverse_proxy membership:8000

@@ -173,6 +173,10 @@ class AttendanceCorrectionRequest(WriteModel):
     reason: ReasonText
 
 
+class StrikeReverseRequest(WriteModel):
+    reason: ReasonText
+
+
 class ClassIncidentRequest(WriteModel):
     note: ReasonText
 
@@ -503,6 +507,11 @@ class MemberStrikesView(BaseModel):
     active_restriction: BookingRestrictionView | None = None
     restriction_history: list[BookingRestrictionView] = Field(default_factory=list)
     items: list[BookingStrikeView]
+
+
+class StrikeReverseView(BaseModel):
+    strike: BookingStrikeView
+    revoked_restriction: BookingRestrictionView | None = None
 
 
 class MemberBookingQuotaView(BaseModel):

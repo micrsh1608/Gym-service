@@ -112,7 +112,7 @@ function Layout({ children }: { children?: ReactNode } = {}) {
           <div className="workspace-breadcrumb"><span>GymFlow</span><ChevronRight size={14} aria-hidden="true" /><strong>{currentSection}</strong></div>
           <div className="topbar-actions">
             {location.pathname !== '/overview' && <span className="workspace-date"><CalendarDays size={17} aria-hidden="true" />{dayFormat.format(new Date())}</span>}
-            {user.role === 'MEMBER' && <NotificationBell onNavigate={closeMenu} />}
+            <NotificationBell onNavigate={closeMenu} />
             <NavLink className="identity" to="/profile" aria-label={`Hồ sơ của ${user.display_name}`} onClick={closeMenu}>
               <span className="avatar" aria-hidden="true">{initials}</span>
               <span className="identity-text"><strong>{user.display_name}</strong><small>{roleNames[user.role]}</small></span>
