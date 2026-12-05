@@ -12,15 +12,15 @@
 ### P0 · Chính sách công bằng, Quyền lợi gói, Chốt lớp tự động & Add-on
 - **GF201 · Hệ thống Booking Strike 30 ngày & Khóa đặt lớp đúng 7 ngày**:
   - Chuẩn hóa mốc hủy muộn thành **`4 giờ`** (`LATE_CANCELLATION_HOURS=4`).
-  - Bổ sung bảng `booking_restrictions` và cột `booking_strikes.consumed_by_restriction_id` (Booking migration `0009_restrictions_lifecycle`): đạt **3 điểm hiệu lực chưa tiêu thụ trong 30 ngày** kích hoạt bản ghi khóa đặt lớp **đúng 7 ngày**, đánh dấu tiêu thụ 3 điểm đó (mở khóa đúng mốc 7 ngày mà không tái phạt bằng điểm cũ, không kéo dài chồng lên khóa đang mở), tự động thu hồi toàn bộ `BookingHold` & vị trí `WAITING`, vẫn cho phép check-in phòng gym bình thường.
+  - Bổ sung bảng `booking_restrictions` và bảng ánh xạ `booking_restriction_strikes` (Booking migration `0009_restrictions_lifecycle`): đạt **3 điểm hiệu lực chưa tiêu thụ trong 30 ngày** kích hoạt bản ghi khóa đặt lớp **đúng 7 ngày**, đánh dấu tiêu thụ 3 điểm đó (mở khóa đúng mốc 7 ngày mà không tái phạt bằng điểm cũ, không kéo dài chồng lên khóa đang mở), tự động thu hồi toàn bộ `BookingHold` & vị trí `WAITING`, vẫn cho phép check-in phòng gym bình thường.
   - Bổ sung `POST /api/bookings/strikes/{strike_id}/reverse` và `GET /api/members/{id}/strikes`: Admin gỡ điểm (có lý do kiểm toán) tự thu hồi lệnh khóa `ACTIVE` liên quan mà không thay thế bằng điểm khác; hiệu chỉnh `NO_SHOW` của Admin không tạo khóa hồi tố.
 - **GF202 / GF203 · Quyền lợi đặt lớp theo hạng gói & Thứ tự khóa chống đua lệnh**:
   - Bổ sung `booking_advance_days`, `max_future_bookings`, `allows_waitlist` trên `membership_plans` và bản snapshot trên `subscriptions` (Membership migration `0008_entitlements_addon_review`): **Basic** (`0 / 0 / false`), **Standard** (`7 ngày / 3 suất / true`), **Premium** (`14 ngày / 5 suất / true`).
   - Bảo toàn hợp đồng đã bán trước nâng cấp (`NULL` snapshot không bị thu hẹp quyền lợi).
   - Thực thi nguyên tử dưới thứ tự khóa chuẩn **`lock_member → lock_class`** (chống vượt trần suất khi đặt 2 lớp song song, không tính trùng hold của chính hội viên khi nhận chỗ). Bổ sung `GET /api/bookings/me/quota`.
 - **GF204 · Automatic Class Lifecycle & Guard `NEEDS_REVIEW`**:
-  - `booking-waitlist-worker` tự chốt các lớp `SCHEDULED` đã quá `ends_at + 15 phút` sang `COMPLETED / FINALIZED (SYSTEM)`.
-  - Guard bảo vệ công bằng: nếu lớp có cờ sự cố (`POST /api/classes/{id}/incident`) hoặc có người đặt nhưng `0` người điểm danh `ATTENDED`, worker chuyển lớp sang hàng đợi **`NEEDS_REVIEW`** (`GET /api/classes/review-queue`) với **0 điểm phạt oan**.
+  - `booking-waitlist-worker` tự chốt các lớp `SCHEDULED` đã đến/quá `ends_at` sang `COMPLETED / FINALIZED (SYSTEM)`.
+  - Guard bảo vệ công bằng: nếu lớp có cờ sự cố (`POST /api/classes/{id}/incident`) hoặc có người đặt nhưng `0` người điểm danh `ATTENDED`, worker chuyển lớp sang hàng đợi **`NEEDS_REVIEW`** (`GET /api/classes/review-queue`) với **0 điểm phạt oan** và phát sự kiện `booking.class.needs_review` qua Outbox tới Staff/Admin.
   - Staff/Admin chốt lớp thủ công hỗ trợ tùy chọn **`waive_no_show_strikes`** (miễn phạt kèm lý do kiểm toán).
 - **GF205 · Sửa thời hạn Add-on quyền lớp (+50.000 VND) & Hàng đợi ngoại lệ**:
   - Loại bỏ hoàn toàn fallback `now + duration_days`; add-on nhận hạn mức hạng **Standard (`7d / 3 / waitlist`)**, hết hạn chính xác tại `target.ends_at` (không kéo dài ngày gym và không tính vào mốc gia hạn nối tiếp `latest_end`).

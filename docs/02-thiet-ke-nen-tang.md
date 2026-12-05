@@ -12,6 +12,8 @@ GymFlow v2.0.1 phục vụ vận hành thực tế của một phòng tập theo
 | **Quản trị viên** | Toàn bộ quyền Nhân viên + cấu hình hạng gói (`booking_advance_days`, `max_future_bookings`, `allows_waitlist`), quản lý phòng tập/HLV/nhân viên, cấp mật khẩu tạm thu hồi phiên xuyên 3 service, **quản lý Smart Kiosk (`/kiosk/devices`)** với chế độ cổng `ENTRY`/`EXIT`/`BIDIRECTIONAL` & cấp mã kích hoạt 1 lần/thu hồi, **gỡ điểm vi phạm** (tự thu hồi lệnh khóa 7 ngày liên quan, không thay thế bằng điểm khác) & hiệu chỉnh điểm danh (`ATTENDED ↔ NO_SHOW`), Tài chính (tách doanh thu SePay Test / Tiền mặt / VNPay lịch sử, đối soát SePay API v2 & VNPay QueryDR, **Hàng đợi xử lý ngoại lệ Add-on `REQUIRES_REVIEW`**) và kiểm toán cả 3 service |
 | **Smart Kiosk** | Kích hoạt bằng mã ngắn hạn 1 lần nhận cookie HttpOnly (`Path=/api/kiosk`); chế độ **`ENTRY`** chỉ check-in (chặn `409 ALREADY_CHECKED_IN`, không lật sang check-out), chế độ **`EXIT`** chỉ check-out (không cần gọi kiểm tra quyền gói, luôn hướng dẫn an toàn thoát hiểm vật lý), chế độ **`BIDIRECTIONAL`** tự chọn vào/ra + debounce 10s; **Class Kiosk** điểm danh trong `[starts_at-15p, ends_at)` mà không lộ roster hay PII |
 
+> **Giới hạn phạm vi nghiệp vụ (Out-of-Scope đợt phát hành v2.0.1):** Hệ thống quản lý HLV (`Trainer`) ở mức hồ sơ chuyên môn, lịch lớp nhóm phụ trách (`GET /api/classes?trainer_id=`), kiểm tra trùng giờ dạy và kiểm toán (`TRAINER_CREATED`/`TRAINER_UPDATED`). Vai trò tài khoản đăng nhập riêng cho PT (`TRAINER` role), gói tập kèm 1-1 theo số buổi (`session-based`), lịch rảnh PT, theo dõi chỉ số cơ thể (InBody), bảo lưu/chuyển nhượng gói tập (Freeze/Transfer), lịch lớp lặp định kỳ và hoàn tiền tự động được định vị ở giai đoạn phát triển tiếp theo.
+
 ## 2. Kiến trúc container và ranh giới dịch vụ
 
 ```mermaid
@@ -435,11 +437,11 @@ sequenceDiagram
     participant BW as Booking Worker
     participant B as Booking DB
     actor Staff as Nhân viên / Admin
-    BW->>B: Tìm lớp SCHEDULED đã quá ends_at + grace (15m) & finalization_status=PENDING
+    BW->>B: Tìm lớp SCHEDULED đã đến/quá ends_at & finalization_status=PENDING
     BW->>B: lock_members(sorted) -> lock_class
     alt Có cờ has_attendance_incident=true HOẶC (có booking BOOKED nhưng 0 người ATTENDED)
         BW->>B: Đặt finalization_status = NEEDS_REVIEW + review_reason (KHÔNG ghi NO_SHOW/strike)
-        BW->>B: Ghi booking.class.needs_review vào Outbox
+        BW->>B: Ghi booking.class.needs_review vào Outbox (gửi thông báo in-app cho Staff/Admin)
         Staff->>B: POST /api/classes/{id}/complete {waive_no_show_strikes: true|false, reason}
         B->>B: Chốt COMPLETED/FINALIZED (STAFF); nếu waive=true thì 0 strike
     else Có bằng chứng điểm danh bình thường
